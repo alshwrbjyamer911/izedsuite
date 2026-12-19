@@ -860,7 +860,7 @@ function DashboardContent() {
               {/* Même wordmark que l'éditeur : « Zed » en dégradé + BETA */}
               <div data-tauri-drag-region className="relative inline-block select-none">
                 <h1 data-tauri-drag-region className="text-xl font-bold">
-                  <span className="bg-gradient-to-r from-red-600 via-red-500 to-orange-500 bg-clip-text text-transparent">Zed</span><span className={isLight ? 'text-slate-900' : 'text-white'}>Suite</span>
+                  <span className="bg-gradient-to-r from-red-600 via-red-500 to-orange-500 bg-clip-text text-transparent">IZ</span><span className={isLight ? 'text-slate-900' : 'text-white'}>Suite</span>
                 </h1>
               </div>
             </div>

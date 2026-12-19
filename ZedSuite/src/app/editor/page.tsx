@@ -7291,7 +7291,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
           <div data-tauri-drag-region className="mb-4 flex items-center justify-center">
             <div data-tauri-drag-region className="relative inline-block">
               <div data-tauri-drag-region className="text-xl font-bold">
-                <span className="bg-gradient-to-r from-red-600 via-red-500 to-orange-500 bg-clip-text text-transparent">Zed</span><span style={{ color: getTextColor() }}>Suite</span>
+                <span className="bg-gradient-to-r from-red-600 via-red-500 to-orange-500 bg-clip-text text-transparent">IZ</span><span style={{ color: getTextColor() }}>Suite</span>
               </div>
             </div>
           </div>
