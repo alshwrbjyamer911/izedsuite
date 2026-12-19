@@ -1,0 +1,38 @@
+# ZedSuite-Roadmap
+
+Diese Seite listet auf, was geplant ist, was Nutzer gewünscht haben und was nicht geplant ist.
+
+Für einen Funktionswunsch oder eine Fehlermeldung: ein Issue auf [GitHub](https://github.com/LeZed97/ZedSuite/issues) öffnen oder mich über meine Netzwerke erreichen: [linktr.ee/zedperf](https://linktr.ee/zedperf). Jede Meldung wird gelesen.
+
+## Geplant
+
+- Vergleich der Kennfelder zweier Versionen eines Projekts im Compare-Fenster, das heute den binären Vergleich macht: dasselbe Kennfeld beider Versionen nebeneinander, Unterschiede hervorgehoben.
+- 2D-Ansicht im WinOLS-Stil für vollständige Matrizen: eine Kurve pro Zeile, gewählte Zeile hervorgehoben.
+- Ein N75-Invertierungsschalter bei EDC15VM, für Fahrzeuge, die von einem Wastegate-Turbo auf VNT oder umgekehrt umgebaut wurden: der Block, der ihn steuert, ist auf den meisten Dateien des Prüfstands lokalisiert, der Schalter selbst ist noch nicht gebaut.
+- EDC15P der ersten PD-Generation (1999-2002, 038906019A / 019AJ): die Kennfelderkennung ist fertig und die DTC-Tabelle wird bei den 019AJ gelesen; die Checksumme wird noch nicht unterstützt, die DTC-Tabelle der 019A hat noch ein anderes Layout, und das Kennfeld MAP linearisation wird bei den 019A nicht gefunden.
+- Bessere EDC15VM-Erkennung: einige Dateien sind noch nicht vollständig abgedeckt, vor allem der 2.5 V6, sowie die Kennfelder N146 und N75 der Generation 012K / 012AP. Die Korrekturen für die von Nutzern eingesandten Softwarenummern sind drin (einzelnes SOI und MAP/MAF-Schalter des 012M in 1.1.7).
+- EDC15VM: am Fahrzeug prüfen, ob die SVRL-Kennfelder wirklich aktiv sind, wenn der Detektor sie findet.
+- EDC16U31: bessere Erkennung, es fehlen noch einige EDC16U31-Dateien auf dem Prüfstand, um sie sauber abzuschließen (die 12x12-Familie bei 0x1D7xxx hat noch keinen Namen).
+- EDC16U1: Identifikation der Touareg-V10-Dateien, bei denen heute nur eine der beiden Steuergerätenummern gefunden wird (sechs Dateien auf dem Prüfstand).
+- Der Import von Kennfeld-Definitionen (WinOLS-Projekte `.ols`, TunerPro-Dateien `.xdf`, JSON-Mappacks) ist **Beta**: Eine Datei, die der Detektor nicht kennt, lässt sich trotzdem öffnen, und die Kennfelder aus ihrer Definitionsdatei werden angezeigt und mit dem Projekt gespeichert. Bis alle Fälle abgedeckt sind, bleibt viel Arbeit: WinOLS-Versionen außer 5, Layouts, die dieser Leser noch nicht versteht, Achsen und Umrechnungen, die er anders liest, und Fehler, die noch zu finden sind. Eine Kennfeldliste als `.xdf` zu schreiben, gibt es noch nicht.
+- Die Hardware- und Softwarenummern von Dateien lesen, die ZedSuite nicht erkennt. Heute kommen diese Nummern vom Detektor der jeweiligen Steuergerätefamilie: Eine unbekannte Datei zeigt keine, weder im Importfenster noch im Projekt. Sie in jeder Datei zu finden, ist ein großes Stück Arbeit und für später geplant.
+
+## Von Nutzern gewünscht, in Prüfung
+
+- Rückgängig mit Strg+Z im Editor.
+- CSV-Import und -Export (das JSON-Mappack für WinOLS gibt es schon) und DAMOS-Import.
+- Favoriten-Kennfelder, für schnellen Zugriff auf die am häufigsten bearbeiteten.
+- Eine andere Referenzversion als Ori für „Originalwert“ und den Vergleich.
+- Kennfelder direkt in der 3D-Ansicht bearbeiten.
+- Die Leistungsschätzung an andere Düsen als Firad anpassen, etwa Recambo oder DSSR.
+- Zwei Versionen desselben Projekts nebeneinander bearbeiten.
+- Mehr Funktionen im Eigenschaften-Fenster der Kennfelder.
+- Alle vom Original abweichenden Werte in den Kennfeldfenstern hervorheben.
+
+## Vorerst nicht geplant
+
+- Neue Steuergeräte von mir (BMW- und PSA-EDC15/EDC16, EDC17 usw.). Ein Detektor braucht mindestens zwei bis drei Monate und einen großen Bestand an Originaldateien und Mappacks, um richtig zu sein, und ich pflege ZedSuite in meiner Freizeit: Arbeit in dieser Größe kann ich nicht verschenken. Eine Familie kann weiterhin über einen Beitrag kommen, der die Anforderungen aus [CONTRIBUTING.md](CONTRIBUTING.md) erfüllt.
+- Automatische Lösungen (EGR off, DPF off, Tuning per Klick). ZedSuite bleibt ein Werkzeug zum Lernen und zum Verstehen der Datei, im Geist von EDCSuite.
+- Eine ins Steuergerät gepatchte Kennfeld-Umschaltroutine (Multimap): in WinOLS mit den für EDC15 kursierenden Routinen erledigen und die Datei dann als Version importieren, der zusätzliche Codeblock und seine Kennfelder werden seit 1.1.6 angezeigt.
+- Mehr Referenzdaten (Marken, Motoren) für den Importbildschirm.
+- Windows-7-Kompatibilität.
