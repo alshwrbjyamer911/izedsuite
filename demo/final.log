@@ -1,0 +1,62 @@
+BROWSER-EVENT {"id":1,"result":{}}
+download behavior set via browser ws
+STEP Step 1: IZSuite first run - English + Light theme, then Start
+shot 01-first-run
+clickText English { x: 626, y: 466, txt: 'English', tag: 'BUTTON' }
+clickText Light { x: 800, y: 704, txt: 'Light', tag: 'BUTTON' }
+clickText Start { x: 1007, y: 799, txt: 'Start', tag: 'BUTTON' }
+STEP Step 2: Dashboard - Upload a new ECU project
+shot 02-dashboard
+clickText Upload { x: 1420, y: 76, txt: 'Upload', tag: 'BUTTON' }
+STEP Step 3: Create project from N20 extracted binary (4,194,300 bytes)
+setFile input[type=file] 168 /home/hatch/workspace/IZSuite/demo/n20_stock.bin
+shot 03-upload-bin
+clickText Create Project & Detect Maps { x: 800, y: 920, txt: 'Create Project & Detect Maps', tag: 'BUTTON' }
+STEP Step 4: Editor open (ECU Unknown) - import definitions JSON
+shot 04-editor
+setFile input[type=file] 479 /home/hatch/workspace/IZSuite/demo/n20.definitions.json
+IMPORT full2874 ok= true ms= 2613
+STEP Step 5: Full definitions imported - 2,874 maps (Mappack OLS)
+shot 05-imported-2874
+STEP Step 6: Search KF_PEDAL_2 (pedal progression, 12x12)
+shot 06-search-kf-pedal-2
+clickText 1A343A-KF_PEDAL_2 { x: 173, y: 656, txt: '1A343A-KF_PEDAL_2 12x12', tag: 'BUTTON' }
+STEP Step 7: KF_PEDAL_2 open - pedal % across, rpm down (6500 top)
+shot 07-kf-pedal-2-stock
+STEP Step 8: Aggressive pedal - 6500 rpm / 34% pedal: 37.199 -> 55
+EDIT cell { rpm: 6500, pedal: '34.00', stock: '37.199', val: '55' } { x: 1341.8125, y: 140 }
+prompt true
+shot 08-edit-6500
+clickText Apply { x: 956, y: 575, txt: 'Apply', tag: 'BUTTON' }
+STEP Step 8: Aggressive pedal - 5500 rpm / 34% pedal: 40.801 -> 58
+EDIT cell { rpm: 5500, pedal: '34.00', stock: '40.801', val: '58' } { x: 1341.8125, y: 160 }
+prompt true
+shot 08-edit-5500
+clickText Apply { x: 956, y: 575, txt: 'Apply', tag: 'BUTTON' }
+STEP Step 8: Aggressive pedal - 4500 rpm / 34% pedal: 46.000 -> 62
+EDIT cell { rpm: 4500, pedal: '34.00', stock: '46.000', val: '62' } { x: 1341.8125, y: 180 }
+prompt true
+shot 08-edit-4500
+clickText Apply { x: 956, y: 575, txt: 'Apply', tag: 'BUTTON' }
+STEP Step 9: Edited - 55 / 58 / 62 at 6500 / 5500 / 4500 rpm, 34% pedal
+shot 09-kf-pedal-2-edited
+STEP Step 10: SAVE as new version - KF_PEDAL_2 aggressive
+clickText SAVE { x: 36, y: 271, txt: 'SAVE', tag: 'BUTTON' }
+shot 10-save-dialog
+clickText Apply { x: 956, y: 575, txt: 'Apply', tag: 'BUTTON' }
+shot 10-saved
+STEP Step 11: EXPORT modified binary (checksum NOT corrected)
+clickText EXPORT { x: 168, y: 271, txt: 'EXPORT', tag: 'BUTTON' }
+BROWSER-EVENT {"method":"Browser.downloadWillBegin","params":{"frameId":"607BFBBA2E286B71D50CC0A0BB735622","guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","url":"blob:http://127.0.0.1:8765/7ca7f91b-7418-4260-bca3-c4127db34ca2","suggestedFilename":"BMW N20 MEVD17 KF_PEDAL_2 demo_KF_PEDAL_2 aggressive.bin"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":0,"state":"inProgress"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}}
+BROWSER-EVENT {"method":"Browser.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"completed","filePath":"/home/hatch/workspace/IZSuite/demo/downloads/BMW N20 MEVD17 KF_PEDAL_2 demo_KF_PEDAL_2 aggressive.bin"}}
+DLHOOK {"dl":[{"size":4194300,"type":""}],"errs":[],"txt":"\t88.699\t94.000\t100.000\n2500\t0.000\t3.000\t9.500\t14.801\t28.602\t48.500\t66.801\t82.602\t87.000\t89.602\t95.000\t100.000\n2000\t0.000\t4.500\t10.000\t18.801\t32.102\t52.898\t71.000\t84.898\t88.801\t91.102\t96.199\t100.000\n1500\t0.000\t4.500\t12.000\t23.000\t37.199\t58.500\t75.602\t86.898\t90.602\t93.000\t97.398\t100.000\n1000\t0.000\t4.500\t12.000\t23.000\t37.199\t58.500\t75.602\t86.898\t90.602\t93.000\t97.398\t100.000\n700\t0.000\t4.500\t12.000\t23.000\t37.199\t58.500\t75.602\t86.898\t90.602\t93.000\t97.398\t100.000\n500\t0.000\t4.500\t12.000\t23.000\t37.199\t58.500\t75.602\t86.898\t90.602\t93.000\t97.398\t100.000\nText\n2D\n3D\nKF_PEDAL_2 12x12 | 0x1A351E | Value: 62.0"}
+shot 11-exported
+downloads [ 'BMW N20 MEVD17 KF_PEDAL_2 demo_KF_PEDAL_2 aggressive.bin' ]
+STEP Done: export downloaded - byte-diff vs stock next
+frames 344 dur 89.406
+console/events [{"method":"Page.downloadWillBegin","params":{"frameId":"607BFBBA2E286B71D50CC0A0BB735622","guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","url":"blob:http://127.0.0.1:8765/7ca7f91b-7418-4260-bca3-c4127db34ca2","suggestedFilename":"BMW N20 MEVD17 KF_PEDAL_2 demo_KF_PEDAL_2 aggressive.bin"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":0,"state":"inProgress"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"inProgress"}},{"method":"Page.downloadProgress","params":{"guid":"e4c25c93-cc96-4f42-ba32-497f5d56f5c4","totalBytes":4194300,"receivedBytes":4194300,"state":"completed"}}]

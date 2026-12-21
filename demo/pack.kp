@@ -1,0 +1,5 @@
+; comment line
+KF_TEST 0x00002000
+KL_CURVE 0x00002100 some note
+KF_TEST 0x00002000
+not a map line

@@ -233,3 +233,49 @@ export function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(chunks.join(""));
 }
+
+/** IZSuite: decode Intel HEX / Motorola S19 text binaries to a flat ROM
+ *  image. Without this the editor opened the ASCII text itself as the ROM
+ *  (hexdump showed 303A = ":0"). Segment base = lowest address rounded
+ *  down to 16 MB so A2L segment addresses (0xA004xxxx) rebase onto file
+ *  offsets (0x4xxxx) in iz-imports. Returns null for raw dumps and for
+ *  sparse multi-segment images too large to flatten honestly. */
+export function decodeHexS19(bytes: Uint8Array): Uint8Array | null {
+  const head = new TextDecoder("latin1").decode(bytes.subarray(0, 4096)).trimStart();
+  const isHex = head.startsWith(":");
+  const isS19 = /^S[0-9][0-9A-Fa-f]{2}/.test(head);
+  if (!isHex && !isS19) return null;
+  const text = new TextDecoder("latin1").decode(bytes);
+  const chunks: { addr: number; data: number[] }[] = [];
+  let base = 0, lo = Infinity, hi = 0;
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (isHex && line.startsWith(":") && line.length >= 11) {
+      const n = parseInt(line.slice(1, 3), 16);
+      const addr = parseInt(line.slice(3, 7), 16);
+      const type = parseInt(line.slice(7, 9), 16);
+      if (type === 4) { base = parseInt(line.slice(9, 13), 16) * 65536; continue; }
+      if (type === 2) { base = parseInt(line.slice(9, 13), 16) * 16; continue; }
+      if (type !== 0) continue;
+      const data: number[] = [];
+      for (let i = 0; i < n; i++) data.push(parseInt(line.slice(9 + i * 2, 11 + i * 2), 16));
+      const a = base + addr;
+      chunks.push({ addr: a, data }); lo = Math.min(lo, a); hi = Math.max(hi, a + n);
+    } else if (isS19 && /^S[123]/.test(line)) {
+      const alen = line[1] === "1" ? 4 : line[1] === "2" ? 6 : 8;
+      const n = parseInt(line.slice(2, 4), 16);
+      const addr = parseInt(line.slice(4, 4 + alen), 16);
+      const dlen = n - alen / 2 - 1;
+      const data: number[] = [];
+      for (let i = 0; i < dlen; i++) data.push(parseInt(line.slice(4 + alen + i * 2, 6 + alen + i * 2), 16));
+      chunks.push({ addr, data }); lo = Math.min(lo, addr); hi = Math.max(hi, addr + dlen);
+    }
+  }
+  if (!chunks.length || !isFinite(lo)) return null;
+  const segBase = Math.floor(lo / 0x1000000) * 0x1000000; // no bitwise: JS 32-bit sign flips 0xA0.. bases
+  const size = hi - segBase;
+  if (size <= 0 || size > 64 * 1024 * 1024) return null;
+  const out = new Uint8Array(size);
+  for (const c of chunks) out.set(c.data, c.addr - segBase);
+  return out;
+}

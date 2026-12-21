@@ -11,7 +11,7 @@ import { useRouter } from "next/navigation";
 import axios from "axios";
 import { MODAL_GLASS, MODAL_GLASS_LIGHT } from "@/lib/modal-glass";
 import { useThemeOptional } from "@/contexts/theme-context";
-import { identifyEcu, detectMaps, inspectOlsContainer, extractOlsVersion, extractOlsMaps, type OlsVersionInfo, type OlsInspection } from "@/lib/local/detector";
+import { identifyEcu, detectMaps, inspectOlsContainer, extractOlsVersion, extractOlsMaps, decodeHexS19, bytesToBase64, type OlsVersionInfo, type OlsInspection } from "@/lib/local/detector";
 import * as localStore from "@/lib/local/store";
 import ZedGradientDefs, { ZedFileIcon } from "@/components/zed-gradient-defs";
 // Listes déroulantes au style de l'app (même composant que la langue des paramètres)
@@ -172,9 +172,14 @@ export function ProjectCreator({ onProjectCreated }: ProjectCreatorProps) {
         setIsAnalyzing(false);
         return;
       }
+      // IZSuite: Intel HEX / S19 text binary -> flat ROM image, never the
+      // ASCII text itself (hexdump showed 303A = ":0" before this fix).
+      const decoded = olsInfo ? null : decodeHexS19(uint8Array);
       const resolvedBase64 = olsInfo
         ? await extractOlsVersion(fileDataBase64, olsInfo.versions[0].index)
-        : fileDataBase64;
+        : decoded
+          ? bytesToBase64(decoded)
+          : fileDataBase64;
 
       await identifyAndSetState(resolvedBase64, file.name, olsInfo);
     } catch (error: any) {

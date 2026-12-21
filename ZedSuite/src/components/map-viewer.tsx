@@ -15,6 +15,8 @@ import { gridToText, parseGridText } from "@/lib/clipboard-grid";
 import { interpolateSelection, winolsByEditDelta, applyWinolsByEdit, DEFAULT_WINOLS_BY_EDIT, type ParsedByEditInput, type WinolsByEditParams } from "@/lib/change-edit";
 import { ChangeByEditDialog } from "@/components/change-by-edit-dialog";
 import { readSystemClipboardText, writeSystemClipboardText } from "@/lib/system-clipboard";
+import { miniBarRange, miniBarFractions } from "@/lib/mini-bars";
+import { orientRows } from "@/lib/row-order";
 
 // Import Plotly dynamiquement pour ├®viter les probl├¿mes SSR
 import dynamic from "next/dynamic";
@@ -602,6 +604,9 @@ export function MapViewer({
   // Use controlled viewMode if provided, otherwise use internal state
   const [internalViewMode, setInternalViewMode] = useState<ViewMode>("text");
   const viewMode = controlledViewMode ?? internalViewMode;
+  // WinOLS mini bar graph column: TEXT view only (never EasyView split,
+  // 2D or 3D). See lib/mini-bars.ts.
+  const showMiniBars = viewMode === "text" && !easyViewMode;
   const { toast } = useToast();
   const { theme: themeContext } = useTheme();
   const theme = themeProp ?? themeContext;
@@ -941,8 +946,13 @@ const skipAutoSizeRef = useRef<boolean>(false);
   // Ordonnancement FINAL, appliqué quelle que soit l'orientation (défaut,
   // transposé) pour garantir une règle unique et stable :
   //   - axe du haut (X d'affichage / colonnes) : croissant de GAUCHE à DROITE
-  //   - axe de gauche (Y d'affichage / lignes) : croissant de BAS en HAUT
-  //     (donc décroissant du haut vers le bas)
+  //   - axe de gauche (Y d'affichage / lignes) :
+  //     * TEXT view only (Amer 2026-12-21) : première ligne en HAUT à
+  //       gauche, Y croissant du HAUT vers le BAS (0% pédale en haut) ;
+  //     * 2D/3D/EasyView (inchangé) : croissant de BAS en HAUT
+  //       (donc décroissant du haut vers le bas).
+  //     Display-only either way: the net flip below keeps edits,
+  //     selection and the text-mode mini bars on the correct cells.
   // Chaque reversal bascule aussi le flip net correspondant, pour que
   // toMapCoords/toDisplayCoords traduisent toujours les clics correctement.
   // Exceptions (on NE reforce PAS l'ordre) :
@@ -965,9 +975,17 @@ const skipAutoSizeRef = useRef<boolean>(false);
         if (xFinal.flipped) netColsFlipped = !netColsFlipped;
       }
 
+      // Text mode only (never EasyView split, 2D or 3D — same scope
+      // as the mini bars): first row top-left, Y increasing downwards.
+      const textTopLeft = viewMode === "text" && !easyViewMode;
       const keepYAscending = isSelectorInjector || isInjectorDurationDisplay;
-      if (!keepYAscending) {
-        const yFinal = ensureYDesc(displayYAxisLabels, displayMapValues);
+      if (textTopLeft) {
+        const yFinal = orientRows(displayYAxisLabels, displayMapValues, "asc");
+        displayYAxisLabels = yFinal.labels;
+        displayMapValues = yFinal.values;
+        if (yFinal.flipped) netRowsFlipped = !netRowsFlipped;
+      } else if (!keepYAscending) {
+        const yFinal = orientRows(displayYAxisLabels, displayMapValues, "desc");
         displayYAxisLabels = yFinal.labels;
         displayMapValues = yFinal.values;
         if (yFinal.flipped) netRowsFlipped = !netRowsFlipped;
@@ -5219,6 +5237,20 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                       {displayXIsIndex ? "." : formatAxisDisplay(label, effDisplayXCorrection, displayXPrecisionOverride)}
                     </th>
                   ))}
+                  {showMiniBars && (
+                    <th
+                      data-testid="mini-bars-header"
+                      title="Mini bar graph: one bar per cell in the row, length = value / map max"
+                      style={{
+                        background: getAxisCellBg(),
+                        border: `1px solid ${getCellBorderColor()}`,
+                        width: '72px',
+                        maxWidth: '72px',
+                        height: 'var(--zs-cell-h, 20px)',
+                        padding: 0
+                      }}
+                    />
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -5227,6 +5259,16 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                   const allValues = displayMapValues.flat();
                   const minValue = Math.min(...allValues);
                   const maxValue = Math.max(...allValues);
+                  // Mini bars derive from the values as shown (incl. the
+                  // by-edit live preview), so bars update on every edit.
+                  const shownValues = showMiniBars
+                    ? displayMapValues.map((r, ri) => r.map((v, ci) => {
+                        const mc = toMapCoords(ri, ci);
+                        const pv = byEditPreview?.[getCellKey(mc.row, mc.col)];
+                        return pv !== undefined ? pv : v;
+                      }))
+                    : null;
+                  const barRange = shownValues ? miniBarRange(shownValues) : null;
 
                   return displayMapValues.map((row, rowIndex) => (
                     <tr key={rowIndex}>
@@ -5290,6 +5332,42 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                           </td>
                         );
                       })}
+                      {showMiniBars && barRange && shownValues && (
+                        <td
+                          data-testid="mini-bars-cell"
+                          style={{
+                            border: `1px solid ${getCellBorderColor()}`,
+                            width: '72px',
+                            maxWidth: '72px',
+                            height: 'var(--zs-cell-h, 20px)',
+                            padding: '1px 2px',
+                            overflow: 'hidden'
+                          }}
+                        >
+                          {/* WinOLS shape (Amer photo 2026-12-21): side-by-side
+                              vertical rectangles, left-to-right = column order,
+                              bottom-aligned, height = value / map max. */}
+                          <div
+                            className="flex flex-row items-end"
+                            style={{ height: 'calc(var(--zs-cell-h, 20px) - 2px)', overflow: 'hidden', gap: '1px' }}
+                          >
+                            {miniBarFractions(shownValues[rowIndex] ?? [], barRange).map((frac, barIndex) => (
+                              <div
+                                key={barIndex}
+                                data-testid="mini-bar"
+                                data-frac={frac}
+                                style={{
+                                  flex: '1 1 0',
+                                  minWidth: 0,
+                                  height: `${Math.round(frac * 100)}%`,
+                                  minHeight: '1px',
+                                  backgroundColor: theme === 'light' ? 'rgba(30, 41, 59, 0.75)' : 'rgba(226, 232, 240, 0.8)'
+                                }}
+                              />
+                            ))}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ));
                 })()}
