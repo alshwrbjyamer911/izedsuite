@@ -17,6 +17,7 @@ import { ChangeByEditDialog } from "@/components/change-by-edit-dialog";
 import { readSystemClipboardText, writeSystemClipboardText } from "@/lib/system-clipboard";
 import { miniBarRange, miniBarFractions } from "@/lib/mini-bars";
 import { orientRows } from "@/lib/row-order";
+import { buildMap2DTraces, canShow2D as canShow2DValues } from "@/lib/file-2d";
 
 // Import Plotly dynamiquement pour ├®viter les probl├¿mes SSR
 import dynamic from "next/dynamic";
@@ -4036,9 +4037,18 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
     }
   };
   
-  // Check if map is single-line (1D) - exactly 1 row with multiple columns
-  // 2D view is ONLY available for single-line maps
   const isSingleLineMap = displayMapValues.length === 1 && (displayMapValues[0]?.length || 0) > 1;
+  // WinOLS-like 2D (Amer 2026-12-21): full tables too, one line per row;
+  // only a 1x1 scalar stays text-only.
+  const canShow2D = canShow2DValues(displayMapValues);
+  const map2DTraceList = [...buildMap2DTraces(displayMapValues, displayXAxisLabels, displayYAxisLabels, mapData.name)]
+    .sort((a, b) => (parseFloat(a.name) || 0) - (parseFloat(b.name) || 0)); // legend smallest axis first
+  const map2DTraces = map2DTraceList.map((tr) => ({
+    x: tr.x, y: tr.y, type: "scatter" as const, mode: "lines+markers" as const,
+    name: tr.name, line: { width: isSingleLineMap ? 3 : 2, color: tr.color },
+    marker: { size: isSingleLineMap ? 6 : 4, color: tr.color },
+    hovertemplate: `${tr.name}<br>X: %{x}<br>Value: %{y:.3f}<extra></extra>`,
+  }));
   
   // 3D view is available for multi-line maps (more than 1 row)
   const canShow3D = displayMapValues.length > 1;
@@ -4049,7 +4059,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
     // Block 3D view for single-line maps
     if (newMode === "3d" && !canShow3D) return;
     // Block 2D view for non single-line maps
-    if (newMode === "2d" && !isSingleLineMap) return;
+    if (newMode === "2d" && !canShow2D) return;
     setViewMode(newMode);
   };
 
@@ -4488,19 +4498,19 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
             </button>
             <button
               onClick={() => handleViewModeChange("2d")}
-              disabled={!isSingleLineMap}
+              disabled={!canShow2D}
               className="px-3.5 py-1 text-[11px] leading-[14px] font-medium transition-colors"
               style={{
                 borderRight: `1px solid ${getCellBorderColor()}`,
-                background: !isSingleLineMap ? (theme === 'light' ? '#e9ecef' : '#1a1a1a') : getViewButtonBg(),
-                color: !isSingleLineMap ? (theme === 'light' ? 'rgba(0, 0, 0, 0.3)' : 'rgba(255, 255, 255, 0.3)') : getCellTextColor(),
-                cursor: !isSingleLineMap ? 'not-allowed' : 'pointer'
+                background: !canShow2D ? (theme === 'light' ? '#e9ecef' : '#1a1a1a') : getViewButtonBg(),
+                color: !canShow2D ? (theme === 'light' ? 'rgba(0, 0, 0, 0.3)' : 'rgba(255, 255, 255, 0.3)') : getCellTextColor(),
+                cursor: !canShow2D ? 'not-allowed' : 'pointer'
               }}
               onMouseEnter={(e) => {
-                if (isSingleLineMap) e.currentTarget.style.background = getViewButtonBgHover();
+                if (canShow2D) e.currentTarget.style.background = getViewButtonBgHover();
               }}
               onMouseLeave={(e) => {
-                if (isSingleLineMap) e.currentTarget.style.background = getViewButtonBg();
+                if (canShow2D) e.currentTarget.style.background = getViewButtonBg();
               }}
             >
               2D
@@ -4593,7 +4603,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
 
       {/* Content Area - Plus proche des axes */}
           <div className="flex-1 overflow-hidden p-0 bg-transparent relative" style={{ containerType: 'inline-size' }}>
-        {easyViewMode && (canShow3D || isSingleLineMap) ? (
+        {easyViewMode && (canShow3D || canShow2D) ? (
           /* Mode EasyView avec 3D/2D disponible -> split view: Texte en haut + 3D/2D en bas */
           <div className="flex flex-col h-full">
               {/* Vue Texte - hauteur adaptée au contenu du tableau */}
@@ -5035,7 +5045,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
 
               {/* Vue 3D/2D - prend l'espace restant */}
               <div className="flex-1 overflow-hidden">
-                {canShow3D ? (
+                {canShow3D && viewMode !== "2d" ? (
                   /* Afficher vue 3D */
                   <div className="w-full h-full relative">
                     <Plot
@@ -5137,22 +5147,8 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                   <div className="w-full h-full">
                     <Plot
                       key={`2d-easyview-${mapData.address}`}
-                      data={[{
-                        x: displayXAxisLabels,
-                        y: displayMapValues[0],
-                        type: "scatter",
-                        mode: "lines+markers",
-                        name: mapData.name,
-                        line: {
-                          width: 3,
-                          color: "#dc2626",
-                        },
-                        marker: {
-                          size: 6,
-                          color: "#dc2626",
-                        },
-                        hovertemplate: "X: %{x}<br>Value: %{y:.1f}<extra></extra>",
-                      }]}
+                      onClick={(ev: any) => { const pt = ev?.points?.[0]; if (pt) { const mc = toMapCoords(map2DTraceList[pt.curveNumber ?? 0]?.rowIndex ?? 0, pt.pointIndex ?? 0); setSelectedCells(new Set([getCellKey(mc.row, mc.col)])); } }}
+                      data={map2DTraces}
                       layout={{
                         paper_bgcolor: "transparent",
                         plot_bgcolor: "transparent",
@@ -5166,7 +5162,8 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                         },
                         margin: { t: 20, r: 30, b: 40, l: 60 },
                         autosize: true,
-                        showlegend: false,
+                        showlegend: !isSingleLineMap,
+                        legend: { font: { color: "#9ca3af", size: 10 } },
                       }}
                       config={{
                         displayModeBar: false,
@@ -5179,7 +5176,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                 )}
               </div>
             </div>
-        ) : (viewMode === "text" || (easyViewMode && !canShow3D && !isSingleLineMap)) ? (
+        ) : (viewMode === "text" || (easyViewMode && !canShow3D && !canShow2D)) ? (
           <>
           <div className="w-full h-full overflow-hidden select-none" ref={tableContainerRef} onClick={() => setContextMenu(null)}>
             <table ref={tableRef} className="border-collapse" style={{ marginTop: '0px', width: 'max-content', tableLayout: 'auto' }}>
@@ -5740,26 +5737,12 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
           )}
           </>
         ) : (
-          displayMapValues.length === 1 && displayMapValues[0].length > 1 ? (
+          canShow2D ? (
             <div className="w-full h-full">
               <Plot
                 key={`2d-${mapData.address}`}
-                data={[{
-                  x: displayXAxisLabels,
-                  y: displayMapValues[0],
-                  type: "scatter",
-                  mode: "lines+markers",
-                  name: mapData.name,
-                  line: {
-                    width: 3,
-                    color: "#dc2626",
-                  },
-                  marker: {
-                    size: 6,
-                    color: "#dc2626",
-                  },
-                  hovertemplate: "X: %{x}<br>Value: %{y:.1f}<extra></extra>",
-                }]}
+                onClick={(ev: any) => { const pt = ev?.points?.[0]; if (pt) { const mc = toMapCoords(map2DTraceList[pt.curveNumber ?? 0]?.rowIndex ?? 0, pt.pointIndex ?? 0); setSelectedCells(new Set([getCellKey(mc.row, mc.col)])); } }}
+                data={map2DTraces}
                 layout={{
                   title: {
                     text: mapData.name,
@@ -5777,7 +5760,8 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
                   },
                   margin: { t: 50, r: 50, b: 50, l: 80 },
                   autosize: true,
-                  showlegend: false,
+                  showlegend: !isSingleLineMap,
+                  legend: { font: { color: "#9ca3af", size: 10 } },
                 }}
                 config={{
                   displayModeBar: false,
@@ -5802,7 +5786,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
         )}
 
         {/* View Mode Tabs - Masqués en mode EasyView sauf si 3D/2D non disponibles */}
-        {(!easyViewMode || (easyViewMode && !canShow3D && !isSingleLineMap)) && (
+        {(!easyViewMode || (easyViewMode && !canShow3D && !canShow2D)) && (
           <div
             className="absolute bottom-0 left-0 z-20 flex"
             style={{
@@ -5829,27 +5813,27 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
             </button>
             <button
               onClick={() => handleViewModeChange("2d")}
-              disabled={!isSingleLineMap}
+              disabled={!canShow2D}
               className="px-3.5 py-1 text-[11px] leading-[14px] font-medium transition-colors"
               style={{
                 borderRight: `1px solid ${getCellBorderColor()}`,
-                background: !isSingleLineMap
+                background: !canShow2D
                   ? (theme === 'light' ? '#f1f3f5' : '#1a1a1a')
                   : viewMode === "2d"
                     ? 'linear-gradient(90deg, #dc2626, #ef4444, #f97316)'
                     : getViewButtonBg(),
-                color: !isSingleLineMap
+                color: !canShow2D
                   ? (theme === 'light' ? 'rgba(0, 0, 0, 0.3)' : 'rgba(255, 255, 255, 0.3)')
                   : viewMode === "2d"
                     ? '#ffffff'
                     : getCellTextColor(),
-                cursor: !isSingleLineMap ? 'not-allowed' : 'pointer'
+                cursor: !canShow2D ? 'not-allowed' : 'pointer'
               }}
               onMouseEnter={(e) => {
-                if (isSingleLineMap && viewMode !== "2d") e.currentTarget.style.background = getViewButtonBgHover();
+                if (canShow2D && viewMode !== "2d") e.currentTarget.style.background = getViewButtonBgHover();
               }}
               onMouseLeave={(e) => {
-                if (isSingleLineMap && viewMode !== "2d") e.currentTarget.style.background = getViewButtonBg();
+                if (canShow2D && viewMode !== "2d") e.currentTarget.style.background = getViewButtonBg();
               }}
             >
               2D

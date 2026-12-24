@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import { PiHeadCircuit } from "react-icons/pi";
 import { HexdumpViewer, type MapRegion } from "@/components/hexdump-viewer";
+import { File2DViewer } from "@/components/file-2d-viewer";
 import { EditorToolbar, type ModifyOperation, type ModifyApplyOptions } from "@/components/editor-toolbar";
 import type { ParsedByEditInput } from "@/lib/change-edit";
 import { MapViewer, clearMapDataCache, buildPlot3DTicks } from "@/components/map-viewer";
@@ -2317,6 +2318,7 @@ function EditorPageContent() {
   const versionFileDataRef = useRef<Map<string, number[]>>(new Map());
 
   const [hexdumpCollapsed, setHexdumpCollapsed] = useState(false);
+  const [hexdumpView, setHexdumpView] = useState<"hex" | "2d">("hex"); // WinOLS whole-file 2D
   const [hexdumpLayout, setHexdumpLayout] = useState<{ x: number; y: number; width: number; height: number }>({
     x: 0,
     y: 0,
@@ -8061,7 +8063,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                       // et la minimap ne peuvent jamais être rognés au resize.
                       minWidth: HEXDUMP_WINDOW_WIDTH[hexdumpSize],
                       minHeight: 105,
-                      maxWidth: HEXDUMP_WINDOW_WIDTH[hexdumpSize] + 80,
+                      maxWidth: hexdumpView === "2d" ? 1400 : HEXDUMP_WINDOW_WIDTH[hexdumpSize] + 80,
                       resize: "both",
                       overflow: "hidden",
                       zIndex: hexdumpZIndex,
@@ -8083,7 +8085,8 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                     >
                       <div className="flex items-center gap-2" style={{ color: getWindowHeaderTextColor() }}>
                         <Cpu className="w-5 h-5" />
-                        <span className="text-sm font-semibold">Hexdump</span>
+                        <span className="text-sm font-semibold">{hexdumpView === "2d" ? "2D file" : "Hexdump"}</span>
+                        <button data-testid="hexdump-2d-toggle" className="ml-2 px-2 py-0.5 text-[11px] rounded border border-gray-500" onMouseDown={(e) => e.stopPropagation()} onClick={() => setHexdumpView(hexdumpView === "2d" ? "hex" : "2d")}>{hexdumpView === "2d" ? "Hexdump" : "2D"}</button>
                       </div>
                       <div className="flex items-center gap-2">
                         <Button
@@ -8100,6 +8103,17 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                       </div>
                     </div>
                     <div className="flex-1 min-h-[260px] overflow-hidden relative">
+                      {hexdumpView === "2d" ? (
+                        <File2DViewer
+                          fileData={hexdumpDisplayData.length > 0 ? hexdumpDisplayData : projectData.file_data}
+                          size={hexdumpSize}
+                          byteOrder={hexdumpByteOrder}
+                          theme={theme}
+                          mapRegions={mappackUnlocked ? projectData.detectionResults.maps.map(m => ({ name: m.name, address: m.address, size: m.size, codeblock_id: m.codeblock_id, dimensions: m.dimensions })) : []}
+                          selectedMapAddress={hexdumpScrollToAddress}
+                          onMapClick={(mapRegion) => { const map = projectData.detectionResults.maps.find(m => m.address === mapRegion.address); if (map) handleMapClick(map); }}
+                        />
+                      ) : (
                       <HexdumpViewer
                         fileData={hexdumpDisplayData.length > 0 ? hexdumpDisplayData : projectData.file_data}
                         originalFileData={originalFileDataRef.current ?? undefined}
@@ -8130,6 +8144,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                         onSearchClick={() => setShowSearchModal(true)}
                         searchButtonLabel={t.search?.button || "Search"}
                       />
+                      )}
                       {/* Resize handle overlay - prevents scroll interference */}
                       <div
                         className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize"
