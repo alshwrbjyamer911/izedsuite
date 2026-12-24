@@ -30,6 +30,7 @@ import { DashboardBackground, useDashboardWallpaper } from "@/components/dashboa
 import { openExternal, ZEDSUITE_REPO_URL, ZEDSUITE_RELEASES_URL } from "@/lib/open-external";
 import { RoadmapModal } from "@/components/roadmap-modal";
 import { formatBytes } from "@/lib/format-bytes";
+import { saveProjectToSessionStorage } from "@/lib/session-project";
 import packageJson from "../../../package.json";
 import {
   Upload,
@@ -639,7 +640,9 @@ function DashboardContent() {
 
       // Stocker les métadonnées du projet dans sessionStorage (SANS file_data pour éviter QuotaExceededError)
       // file_data sera chargé par l'éditeur via /api/versioning/file-data/[fileId]
-      sessionStorage.setItem("currentProject", JSON.stringify({
+      // Slim copy only (no map list): editor reloads detection_data by fileId,
+      // full results exceed the sessionStorage quota on large projects.
+      saveProjectToSessionStorage(sessionStorage, {
         project_name: file.project_name || file.file_name,
         file_name: file.original_name,
         original_name: file.original_name,
@@ -664,7 +667,7 @@ function DashboardContent() {
         fileId: file.id,
         currentVersionId: currentVersion?.id || null,
         versions: versions,
-      }));
+      });
 
       // Rediriger vers l'éditeur
       router.push(`/editor?project=${encodeURIComponent(file.file_name)}`);

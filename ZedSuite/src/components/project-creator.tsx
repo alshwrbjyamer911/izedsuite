@@ -17,6 +17,7 @@ import ZedGradientDefs, { ZedFileIcon } from "@/components/zed-gradient-defs";
 // Listes déroulantes au style de l'app (même composant que la langue des paramètres)
 import { StyledSelect } from "@/components/styled-select";
 import { lookupEcuBrand } from "@/lib/ecu-brand-db";
+import { saveProjectToSessionStorage, vehicleYearOptions } from "@/lib/session-project";
 
 interface ProjectCreatorProps {
   onProjectCreated?: (projectId: string) => void;
@@ -563,7 +564,9 @@ export function ProjectCreator({ onProjectCreated }: ProjectCreatorProps) {
         versions: versioningData.versions || [],
         // Note: file_data is NOT stored here - it's in PocketBase
       };
-      sessionStorage.setItem("currentProject", JSON.stringify(projectMetadata));
+      // Slim copy only: full detectionResults (thousands of maps) exceeds
+      // the sessionStorage quota; editor reloads maps by fileId.
+      saveProjectToSessionStorage(sessionStorage, projectMetadata);
 
       // Navigate to editor - don't call onProjectCreated (it closes the modal
       // and shows the dashboard during the navigation transition)
@@ -883,8 +886,8 @@ export function ProjectCreator({ onProjectCreated }: ProjectCreatorProps) {
                   disabled={isUploading}
                   options={[
                     { value: "", label: t.upload?.select || "Select..." },
-                    // Années des EDC15/EDC16 supportés : 1999 à 2009, la plus récente en tête
-                    ...Array.from({ length: 11 }, (_, i) => 2009 - i).map(y => ({ value: String(y), label: String(y) })),
+                    // Année courante à 1990 (les calculateurs récents, ex. Golf 7, dépassent 2009)
+                    ...vehicleYearOptions(),
                   ]}
                 />
               </div>

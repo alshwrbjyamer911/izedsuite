@@ -130,3 +130,9 @@ Automated: `python3 -m unittest discover -s tools/tests -v` ·
 | J8 | Change by edit DIALOG (WinOLS §5.15) | Toolbar button / right-click / `/`: Data source Current+Original Eprom, Addition+Percentage, 5 fields+sliders, Scale, realtime Preview, Reset, OK=preview, Cancel=zero change, no-selection refusal, invalid field disables OK | GUI record 21/21 (izsuite-byedit-dialog), unit 20/20 |
 | J9 | Change by edit 5×3 + 1-line TOP | KFZW drag 5×3 Addition TL0 TR10 BL0 BR10 ramps +0..+10 all rows, outside untouched; LDRXN 1-line top-only TL0% TR10% full ramp (not half), bottom fields disabled (1-col: right disabled, left edge) | GUI record 17/17 (izsuite-byedit-5x3-line), unit 22/22 |
 | J10 | Hexdump WinOLS levels (bar display) | Levels default (no ASCII dots), 8 bars/row from displayed values; Optimize button + Ctrl+B rescales to visible rows, range label resets full; ASCII toggle round-trip; 8b range 0–255, LoHi/HiLo flip changes bars with numbers; edited cell red above / blue below with original marker; View in Hexdump uncollapses hexdump | GUI record 18/18 (izsuite-hexdump-levels), unit 9/9 |
+
+## K. Session quota + year range (2026-12-24)
+| # | Case | Expected | Status |
+|---|---|---|---|
+| K1 | Create/reopen large OLS project (Golf 7 R DAMOS, 6,842 maps) | No sessionStorage QuotaExceededError; session copy slim (no binary/map list), editor reloads detection_data by fileId | PASS unit 2026-12-24 (`tests/session-project.test.mjs` 5/5, 5 MB quota simulated); GUI test stopped by Amer before completion |
+| K2 | Create-project year dropdown | Current year down to 1990 (was hardcoded 1999–2009) | PASS unit 2026-12-24 |

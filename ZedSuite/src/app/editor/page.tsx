@@ -90,6 +90,7 @@ import { PromptModal } from "@/components/prompt-modal";
 import { correctChecksumByEcuType, isChecksumSupported, ChecksumResult } from "@/lib/ecu/bosch/checksums";
 import { disableDTC, enableDTC, detectDTCs, type DetectedDTC, type CodeblockInfo } from "@/lib/ecu/bosch/dtc";
 import { saveBytesToFile } from "@/lib/local/save-file";
+import { saveProjectToSessionStorage } from "@/lib/session-project";
 import { identifyEcu, bytesToBase64, detectorVersion, detectMaps, inspectOlsContainer, extractOlsVersion } from "@/lib/local/detector";
 import * as localStore from "@/lib/local/store";
 import { ThemeProvider, useTheme } from "@/contexts/theme-context";
@@ -240,12 +241,10 @@ const checksumStatusOf = (
 };
 
 const saveProjectToSession = (data: ProjectData) => {
-  const { file_data, ...dataWithoutFileData } = data;
-  try {
-    sessionStorage.setItem("currentProject", JSON.stringify(dataWithoutFileData));
-  } catch (e) {
-    console.error("Error saving project to sessionStorage:", e);
-  }
+  // Slim copy only (no binary, no map list): both reload from the local
+  // store by fileId. Full detectionResults on a large project exceeds the
+  // sessionStorage quota and threw QuotaExceededError (2026-12-24).
+  saveProjectToSessionStorage(sessionStorage, data as unknown as Record<string, any>);
 };
 
 // Interface pour les paramètres d'affichage d'une map (persistés par projet)
