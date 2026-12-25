@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { Button } from "@/components/ui/button";
-import { X, Repeat2 } from "lucide-react";
+import { X, Repeat2, Minus, Maximize2, Minimize2, Settings } from "lucide-react";
 import axios from "axios";
 import { useToast } from "@/hooks/use-toast";
 import { useTheme } from "@/contexts/theme-context";
@@ -18,6 +18,7 @@ import { readSystemClipboardText, writeSystemClipboardText } from "@/lib/system-
 import { miniBarRange, miniBarFractions } from "@/lib/mini-bars";
 import { orientRows } from "@/lib/row-order";
 import { buildMap2DTraces, canShow2D as canShow2DValues } from "@/lib/file-2d";
+import { cycleViewMode } from "@/lib/map-window";
 
 // Import Plotly dynamiquement pour ├®viter les probl├¿mes SSR
 import dynamic from "next/dynamic";
@@ -457,6 +458,13 @@ interface MapViewerProps {
   onAutoSize?: (width: number, height: number, source?: 'auto' | 'user') => void; // Informe le parent de la taille n├®cessaire en vue texte
   onClose?: () => void;
   onDragStart?: (event: React.MouseEvent<HTMLDivElement>) => void;
+  // WinOLS map-window chrome (2026-12-25): minimize / maximize-restore.
+  // The editor owns the rectangle + window state (lib/map-window.ts).
+  onMinimize?: () => void;
+  onToggleMaximize?: () => void;
+  windowMaximized?: boolean;
+  /** Programmatic large size (maximized/tiled): text cells may grow to fill. */
+  windowFill?: boolean;
   currentVersionId?: string | null;
   // Props pour la gestion globale des modifications
   initialChangedCells?: Record<string, number>; // Modifications initiales à charger
@@ -567,6 +575,10 @@ export function MapViewer({
   onAutoSize,
   onClose,
   onDragStart,
+  onMinimize,
+  onToggleMaximize,
+  windowMaximized = false,
+  windowFill = false,
   currentVersionId,
   initialChangedCells,
   onModificationsChange,
@@ -1276,7 +1288,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
         const invertBtn = dimsEl?.nextElementSibling as HTMLElement | null;
         const invertW = invertBtn?.offsetWidth ? invertBtn.offsetWidth + 8 : 0;
         // paddings du header (~26px) + zone bouton fermer (pr-8 = 32px) + gap + bordures
-        return Math.ceil(titleEl.scrollWidth + (dimsEl?.offsetWidth || 0) + invertW + 72);
+        return Math.ceil(titleEl.scrollWidth + (dimsEl?.offsetWidth || 0) + invertW + 150);
       };
 
       if (!easyViewMode && container && windowEl) {
@@ -1426,7 +1438,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
       // Ne jamais AGRANDIR les cellules au-delà de l'échelle posée par la
       // poignée de resize : l'espace excédentaire de la fenêtre (largeur mini
       // titre/boutons) ne doit pas gonfler les cellules à l'ouverture
-      const upperCap = Math.max(1, cellScaleRef.current);
+      const upperCap = windowFill ? CELL_MAX_SCALE : Math.max(1, cellScaleRef.current);
       const s = Math.min(upperCap, Math.min(CELL_MAX_SCALE, Math.max(CELL_MIN_SCALE, ratio)));
       cellScaleRef.current = s;
       applyCellVars(container, s);
@@ -1437,7 +1449,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
     compute();
     return () => ro.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewMode, easyViewMode, isEasyViewSplit, displayMapValues.length, displayMapValues[0]?.length, applyCellVars]);
+  }, [viewMode, easyViewMode, isEasyViewSplit, displayMapValues.length, displayMapValues[0]?.length, applyCellVars, windowFill]);
 
   // Poignée de redimensionnement custom (remplace le resize natif CSS).
   // À CHAQUE mouvement de souris : calcul de l'échelle depuis la position du
@@ -1515,7 +1527,7 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
       const invertBtn = dimsEl?.nextElementSibling as HTMLElement | null;
       const invertW = invertBtn?.offsetWidth ? invertBtn.offsetWidth + 8 : 0;
       const titleNeeded = titleEl
-        ? Math.ceil(titleEl.scrollWidth + (dimsEl?.offsetWidth || 0) + invertW + 72)
+        ? Math.ceil(titleEl.scrollWidth + (dimsEl?.offsetWidth || 0) + invertW + 150)
         : 0;
       // Description : <p> tronqué juste après la ligne de titre. On ne la
       // compte QUE si elle déborde réellement (scrollWidth > clientWidth) —
@@ -4063,6 +4075,89 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
     setViewMode(newMode);
   };
 
+  // WinOLS map-window keys: T = next view (Text/2D/3D), Shift+T = previous,
+  // Alt+Enter = Properties: Window. Active map only, never while typing.
+  useEffect(() => {
+    if (!isActive) return;
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) return;
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === 'Enter') {
+        if (onOpenProperties) { e.preventDefault(); onOpenProperties(); }
+        return;
+      }
+      if (easyViewMode || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 't' || e.key === 'T') {
+        const available: ViewMode[] = ['text'];
+        if (canShow2D) available.push('2d');
+        if (canShow3D) available.push('3d');
+        if (available.length < 2) return;
+        e.preventDefault();
+        handleViewModeChange(cycleViewMode(viewMode, available, e.shiftKey ? -1 : 1));
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // handleViewModeChange is re-created each render; the values it reads
+    // (viewMode/canShow*) are the deps that matter.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isActive, easyViewMode, viewMode, canShow2D, canShow3D, onOpenProperties]);
+
+  // Title-bar window controls, WinOLS order: Properties (gear), minimize,
+  // maximize/restore, close. Shared by the 3D header and the text/2D header.
+  const windowControls = (
+    <div
+      className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-0.5"
+      onMouseDown={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {onOpenProperties && (
+        <Button
+          variant="ghost" size="sm" data-testid="map-window-properties"
+          className="h-6 w-6 p-0 flex items-center justify-center hover:bg-white/10"
+          style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
+          onClick={onOpenProperties}
+          title={`${t.mapViewer.properties || 'Properties'} (Alt+Enter)`}
+        >
+          <Settings className="w-4 h-4" />
+        </Button>
+      )}
+      {onMinimize && (
+        <Button
+          variant="ghost" size="sm" data-testid="map-window-minimize"
+          className="h-6 w-6 p-0 flex items-center justify-center hover:bg-white/10"
+          style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
+          onClick={onMinimize}
+          title="Minimize"
+        >
+          <Minus className="w-4 h-4" />
+        </Button>
+      )}
+      {onToggleMaximize && (
+        <Button
+          variant="ghost" size="sm" data-testid="map-window-maximize"
+          className="h-6 w-6 p-0 flex items-center justify-center hover:bg-white/10"
+          style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
+          onClick={onToggleMaximize}
+          title={windowMaximized ? 'Restore (Ctrl+1)' : 'Maximize (Ctrl+1)'}
+        >
+          {windowMaximized ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+        </Button>
+      )}
+      {onClose && (
+        <Button
+          variant="ghost" size="sm" data-testid="map-window-close"
+          className="h-6 w-6 p-0 flex items-center justify-center hover:bg-red-600/20 hover:text-red-400"
+          style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
+          onClick={handleClose}
+          title={t.mapViewer.closeMap}
+        >
+          <X className="w-4 h-4" />
+        </Button>
+      )}
+    </div>
+  );
+
   // Mémoriser les données 3D pour éviter les recalculs coûteux
   const plot3DData = useMemo(() => {
     // Check if Y axis is descending and needs to be reversed for 3D display
@@ -4244,29 +4339,32 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
     return (
       <div className="flex flex-col h-full bg-transparent relative">
         {/* Poignée de redimensionnement custom (coin bas-droit) */}
+        {!windowMaximized && (
         <div
           className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize z-30"
           style={{ background: 'linear-gradient(135deg, transparent 55%, rgba(128, 128, 128, 0.55) 55%)' }}
           onMouseDown={handleResizeHandleMouseDown}
           title="Redimensionner"
         />
+        )}
           {/* Map Title Bar - Largeur du contenu uniquement */}
       <div
-        className="w-full px-4 py-0.5 pl-[10px] relative cursor-move select-none"
+        className={`w-full px-4 py-0.5 pl-[10px] relative select-none ${windowMaximized ? "" : "cursor-move"}`}
         style={{
           background: getWindowHeaderBg(),
           borderBottom: `1px solid ${getCellBorderColor()}`
         }}
         onMouseDown={(e) => {
-          if (e.button !== 0) return; // drag uniquement au clic gauche
+          if (e.button !== 0 || windowMaximized) return; // drag uniquement au clic gauche, jamais maximisée
           onDragStart?.(e);
         }}
+        onDoubleClick={() => onToggleMaximize?.()}
         onContextMenu={(e) => {
           e.preventDefault();
           setHeaderContextMenu({ x: e.clientX, y: e.clientY });
         }}
       >
-        <div className="flex items-center gap-2 pr-8 min-w-0">
+        <div className="flex items-center gap-2 pr-28 min-w-0">
           <h3 className="text-[13px] font-medium truncate" title={mapData.codeblock_id != null ? `${mapData.name} [codeblock ${mapData.codeblock_id}]` : mapData.name} style={{ color: getWindowHeaderTextColor() }}>
             {mapData.name}
             {mapData.codeblock_id != null && (
@@ -4289,21 +4387,9 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
           )}
         </div>
         {mapData.description && (
-          <p className="text-[11px] mt-0.5 truncate pr-8" style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.5)' }}>{cleanDescription(mapData.description)}</p>
+          <p className="text-[11px] mt-0.5 truncate pr-28" style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.5)' }}>{cleanDescription(mapData.description)}</p>
         )}
-        {onClose && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 w-6 p-0 flex items-center justify-center hover:bg-red-600/20 hover:text-red-400 absolute right-3 top-1/2 -translate-y-1/2"
-            style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
-            onClick={handleClose}
-            onMouseDown={(e) => e.stopPropagation()}
-            title={t.mapViewer.closeMap}
-          >
-            <X className="w-4 h-4" />
-          </Button>
-        )}
+        {windowControls}
 
         {/* Header Context Menu */}
         {headerContextMenu && (
@@ -4537,21 +4623,23 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
   return (
     <div className="flex flex-col h-full bg-transparent relative">
       {/* Poignée de redimensionnement custom (coin bas-droit) */}
+      {!windowMaximized && (
       <div
         className="absolute bottom-0 right-0 w-4 h-4 cursor-se-resize z-30"
         style={{ background: 'linear-gradient(135deg, transparent 55%, rgba(128, 128, 128, 0.55) 55%)' }}
         onMouseDown={handleResizeHandleMouseDown}
         title="Redimensionner"
       />
+      )}
       {/* Map Title Bar - Largeur du contenu uniquement */}
       <div
-        className="w-full px-4 py-0.5 pl-[10px] relative cursor-move select-none"
+        className={`w-full px-4 py-0.5 pl-[10px] relative select-none ${windowMaximized ? "" : "cursor-move"}`}
         style={{
           background: getWindowHeaderBg(),
           borderBottom: `1px solid ${getCellBorderColor()}`
         }}
         onMouseDown={(e) => {
-          if (e.button !== 0) return; // drag uniquement au clic gauche
+          if (e.button !== 0 || windowMaximized) return; // drag uniquement au clic gauche, jamais maximisée
           // Clear any existing timeout and immediately disable auto-sizing
           if (dragEndTimeoutRef.current) {
             clearTimeout(dragEndTimeoutRef.current);
@@ -4560,8 +4648,9 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
           setIsDraggingWindow(true);
           onDragStart?.(e);
         }}
+        onDoubleClick={() => onToggleMaximize?.()}
       >
-        <div className="flex items-center gap-2 pr-8 min-w-0">
+        <div className="flex items-center gap-2 pr-28 min-w-0">
           <h3 className="text-[13px] font-medium truncate" title={mapData.codeblock_id != null ? `${mapData.name} [codeblock ${mapData.codeblock_id}]` : mapData.name} style={{ color: getWindowHeaderTextColor() }}>
             {mapData.name}
             {mapData.codeblock_id != null && (
@@ -4584,21 +4673,9 @@ const [axesSwapped, setAxesSwapped] = useState<boolean>(false); // Track if axes
           )}
         </div>
         {mapData.description && (
-          <p className="text-[11px] mt-0.5 truncate pr-8" style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.5)' }}>{cleanDescription(mapData.description)}</p>
+          <p className="text-[11px] mt-0.5 truncate pr-28" style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.5)' }}>{cleanDescription(mapData.description)}</p>
         )}
-        {onClose && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 w-6 p-0 flex items-center justify-center hover:bg-red-600/20 hover:text-red-400 absolute right-3 top-1/2 -translate-y-1/2"
-            style={{ color: theme === 'light' ? 'rgba(0, 0, 0, 0.7)' : 'rgba(255, 255, 255, 0.7)' }}
-            onClick={handleClose}
-            onMouseDown={(e) => e.stopPropagation()}
-            title={t.mapViewer.closeMap}
-          >
-            <X className="w-4 h-4" />
-          </Button>
-        )}
+        {windowControls}
       </div>
 
       {/* Content Area - Plus proche des axes */}

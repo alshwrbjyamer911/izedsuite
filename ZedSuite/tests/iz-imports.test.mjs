@@ -86,6 +86,27 @@ check("KP text: candidates deduped, flagged size unknown", () => {
   assert.match(out.maps[0].description, /size\/scaling not decoded/);
 });
 
+check("Power KP: grouped exact definitions under Power KP root", () => {
+  const kp = "; IZSuite-Power-KP: 1\n[01 Driver Wish]\n" +
+    '"KF_PEDAL" 0x2000 rows=12 cols=16 dtype=u16 endian=big factor=0.5 offset=-1 unit="%" ' +
+    'xaddr=0x1000 xfactor=1 xoffset=0 xlabel="rpm" yaddr=0x1100 yfactor=0.1 yoffset=0 ylabel="pedal" ' +
+    'description="Street: Driver Wish | Confidence: defined"\n' +
+    "[02 Torque Limiters]\n" +
+    '"KL_TQ" 0x3000 rows=1 cols=8 dtype=i16 endian=little factor=1 offset=0 unit="Nm" description="limiter"\n';
+  const out = parseIzDefinitions(enc(kp), "Power Golf.kp", 0x10000);
+  assert.equal(out.format, "Power KP");
+  assert.equal(out.total_maps, 2);
+  assert.equal(out.maps[0].external_source, "Power KP");
+  assert.equal(out.maps[0].category, "01 Driver Wish");
+  assert.deepEqual(out.maps[0].dimensions, { TwoDimensional: { rows: 12, cols: 16 } });
+  assert.equal(out.maps[0].correction_factor, 0.5);
+  assert.equal(out.maps[0].x_axis_address, 0x1000);
+  assert.equal(out.maps[0].x_label, "rpm");
+  assert.equal(out.maps[1].category, "02 Torque Limiters");
+  assert.equal(out.maps[1].data_type, "Int16");
+  assert.equal(out.maps[1].is_little_endian, true);
+});
+
 check("JSON flat-key mappack: eHiLo, $ addresses, outside-ROM skipped", () => {
   const pack = JSON.stringify({ maps: [
     { Name: "Boost target", FolderName: "Turbo", DataOrg: "eHiLo", bSigned: "0",

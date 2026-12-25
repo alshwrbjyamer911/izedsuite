@@ -136,3 +136,34 @@ Automated: `python3 -m unittest discover -s tools/tests -v` ·
 |---|---|---|---|
 | K1 | Create/reopen large OLS project (Golf 7 R DAMOS, 6,842 maps) | No sessionStorage QuotaExceededError; session copy slim (no binary/map list), editor reloads detection_data by fileId | PASS unit 2026-12-24 (`tests/session-project.test.mjs` 5/5, 5 MB quota simulated); GUI test stopped by Amer before completion |
 | K2 | Create-project year dropdown | Current year down to 1990 (was hardcoded 1999–2009) | PASS unit 2026-12-24 |
+
+## L. Muse Power KP mappack (2026-12-24)
+| # | Case | Expected | Status |
+|---|---|---|---|
+| L1 | Power reply selection block | Only exact defined name+address maps kept; invented/mismatched dropped | PASS unit 2026-12-24 (`tests/muse-power.test.mjs`) |
+| L2 | Generated Power .kp round-trip import | `Power KP` root, numbered groups, dims/dtype/endian/factor/offset/unit/axes preserved | PASS unit 2026-12-24 (`tests/iz-imports.test.mjs`) |
+| L4 | KP main name = street-tuner name | OEM vendor name small in description only; missing street name falls back to group street label; duplicates disambiguated by address | PASS unit 2026-12-24 (`tests/muse-power.test.mjs`) |
+| L3 | Press Power on PC project | Reply panel shows import status; left bar auto-opens Mappack Power KP groups; maps navigable/editable as definitions; checksum not corrected | Deploy + Amer press Power to verify live |
+
+## M. Map-tree rendering performance (2026-12-24)
+| # | Case | Expected | Status |
+|---|---|---|---|
+| M1 | 6,842-map project sidebar | Collapsed root/folder renders 0 map rows; expanded folder draws 80 rows + Show more; centre draws only clicked/open map | PASS unit 2026-12-24 (`tests/map-tree.test.mjs` 4/4); all 11 Node suites + Python 9 + tsc + build pass |
+| M2 | Twin lookup / grouping / regions | Address-index O(1) twin, memoized grouping/sorting and mapRegions (no per-click 47M comparisons / fresh 6,842 arrays) | PASS unit 2026-12-24 |
+
+## N. Desktop packaging .deb + AppImage (2026-12-24)
+| # | Case | Expected | Status |
+|---|---|---|---|
+| N1 | `packaging/build-deb.sh` | `dist/izsuite_<version>_all.deb`, launcher serves 127.0.0.1:8099 + Power bridge 8765 | PASS 2026-12-24 (1.2.6, 2.1 MB, contents verified, copied to PC Desktop) |
+| N2 | `packaging/build-appimage.sh` | `dist/IZSuite-<version>-x86_64.AppImage` executable, extract contains app + bridge + launcher | PASS 2026-12-24 (1.2.6, 3.4 MB, extracted AppRun served editor HTTP 200 + bridge health ok, copied to PC Desktop, hash verified) |
+
+## O. WinOLS map window (2026-12-25)
+| # | Case | Expected | Status |
+|---|---|---|---|
+| O1 | Title-bar controls | Gear (Properties, Alt+Enter), Minimize, Maximize/Restore (Ctrl+1), Close on every map window, text/2D and 3D headers | PASS GUI 2026-12-25 (izsuite-map-window, 30/30) |
+| O2 | Minimize + restore | Window hides, minimized bar at workspace bottom, click bar (or sidebar map) restores same rect/mode, cell edits survive | PASS GUI 2026-12-25 (KFZW edit 21.8→22.8 survived) |
+| O3 | Maximize / restore | Button, double-click title, Ctrl+1 fill workspace and return exact previous rect; drag/resize disabled while maximized | PASS GUI 2026-12-25 (Ctrl+1 via CDP key, Chromium reserves Ctrl+digit) |
+| O4 | Arrange windows | Ctrl+3 cascade 28px offsets, Ctrl+4 tile vertical, Ctrl+5 tile horizontal exact fill no overlap, Ctrl+9 fit/optimize to content, Ctrl+0 window list (name/address/mode, click focuses), Ctrl+Shift+F4 close all (edits kept, Properties dialog closed) | PASS GUI 2026-12-25 (Ctrl keys via CDP, see O3) |
+| O5 | Properties + view cycle | Gear and Alt+Enter open Properties (Map/X axis/Y axis), Cancel closes; T / Shift+T cycle Text→2D→3D respecting availability | PASS GUI 2026-12-25 |
+| O6 | Layout math unit | Maximize/minimize/restore modes, cascade clamp, tile exact fill (incl. odd sizes), fit clamp, view cycle, close-state clearing | PASS unit 2026-12-25 (`tests/map-window.test.mjs` 10/10); all Node suites + Python 9 + tsc + build pass |
+| O7 | Not in this pass | Slices/Layers views, twin windows, f(x) factor wizard, Number-to-Text, full Properties field set; exact WinOLS minimize shortcut / axis-sheet order / map-window roll-up NOT FOUND in manual | Phase 2, only on Amer's go |

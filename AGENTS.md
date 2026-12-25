@@ -71,4 +71,13 @@ cd ZedSuite && npm run app:dev          # Tauri desktop (Rust + OS prerequisites
 - `ZedSuite/src/lib/local/` — api/store/detector/iz-imports/ols-browser
 - `ZedSuite/src/lib/change-edit.ts` — Change-by-edit (`/`) + interpolate
 - `tools/iz_convert.py` — offline OLS/A2L/DCM/KP converter
+- Muse bridge: `tools/muse_power_bridge.py` (localhost 127.0.0.1:8765)
+  + `ZedSuite/src/lib/muse-power.ts` +
+  `ZedSuite/src/components/muse-power-modal.tsx` — Power button sends a
+  Markdown request listing every defined map through the bridge helper
+  into the Muse bridge outbox (`~/.config/muse-desktop/bridge/`);
+  Muse replies with grouped power steps + a validated Power KP selection
+  block that IZSuite auto-imports. Start helper once:
+  `python3 tools/muse_power_bridge.py`. The .deb/AppImage launchers
+  start it automatically. No edits are made by the bridge.
 - `TEST_CASES.md` — baseline + feature test matrix; update it per change

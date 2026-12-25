@@ -54,7 +54,7 @@ interface Intermediate {
   dtype: DType; endian: "little" | "big"; factor: number; offset: number;
   unit?: string; description?: string; category?: string;
   external_source: string; x?: Axis; y?: Axis;
-  iz_transposed?: boolean; dcm_values?: number[];
+  iz_transposed?: boolean; rows_reversed?: boolean; dcm_values?: number[];
 }
 
 function axisLabel(ax?: Axis): string | null {
@@ -111,6 +111,7 @@ function toDetected(m: Intermediate): any {
   }
   if (m.endian === "little" && cell > 1) d.is_little_endian = true;
   if (m.iz_transposed) d.iz_transposed = true;
+  if (m.rows_reversed) d.rows_reversed = true;
   if (m.dcm_values) d.dcm_values = m.dcm_values;
   return d;
 }
@@ -344,6 +345,19 @@ export function parseDcm(text: string): IzImportedDefinitions {
 }
 
 // ------------------------------------------------------------------ KP/KB text
+/** key=value attributes on a structured KP line (IZSuite Power .kp):
+ *  values are bare, "JSON-quoted", or [JSON arrays]. */
+function parseKpAttrs(rest: string): Record<string, any> {
+  const attrs: Record<string, any> = {};
+  const re = /([A-Za-z_][\w]*)=("(?:[^"\\]|\\.)*"|\[[^\]]*\]|\S+)/g;
+  for (const m of rest.matchAll(re)) {
+    const raw = m[2];
+    try { attrs[m[1]] = raw.startsWith('"') || raw.startsWith("[") ? JSON.parse(raw) : raw; }
+    catch { attrs[m[1]] = raw; }
+  }
+  return attrs;
+}
+
 export function parseKpText(
   text: string,
   format: string,
@@ -351,23 +365,53 @@ export function parseKpText(
 ): IzImportedDefinitions {
   const maps: Intermediate[] = [];
   const seen = new Set<string>();
+  // IZSuite Power .kp: own sidebar root ("Mappack Power KP"), grouped
+  // folders, exact definitions. Plain KP/KB text keeps candidate behaviour.
+  const powerKp = format === "KP" && /^;\s*IZSuite-Power-KP:/m.test(text);
+  const source = powerKp ? "Power KP" : format;
+  let group = source;
   for (const line of text.split(/\r?\n/)) {
     const t = line.trim();
     if (!t || t.startsWith(";") || t.startsWith("#") || t.startsWith("//")) continue;
-    const m = t.match(/([A-Za-z_][\w.\-]{2,60})\D{0,40}?(0x[0-9A-Fa-f]{4,8})\b/);
+    const g = t.match(/^\[(.+)\]$/);
+    if (g) { group = g[1].trim() || source; continue; }
+    const quoted = t.match(/^("(?:[^"\\]|\\.)*")\s+(0x[0-9A-Fa-f]{4,8})\b(.*)$/);
+    const plain = quoted ? null : t.match(/([A-Za-z_][\w.\-]{2,60})\D{0,40}?(0x[0-9A-Fa-f]{4,8})\b(.*)$/);
+    const m = quoted || plain;
     if (!m) continue;
-    const key = `${m[1]}@${m[2]}`;
+    let name = m[1];
+    if (quoted) { try { name = JSON.parse(m[1]); } catch { continue; } }
+    const key = `${name}@${m[2]}`;
     if (seen.has(key)) continue;
     seen.add(key);
+    const a = parseKpAttrs(m[3] || "");
+    const structured = a.rows !== undefined || a.cols !== undefined || a.dtype !== undefined;
+    const dtype = (["u8", "i8", "u16", "i16", "u32", "i32", "f32"].includes(a.dtype)
+      ? a.dtype : "u16") as DType;
+    const axis = (p: string): Axis => ({
+      name: String(a[`${p}label`] || ""),
+      address: parseInt(String(a[`${p}addr`] || "0"), 16) || 0,
+      factor: Number(a[`${p}factor`]) || 1,
+      offset: Number(a[`${p}offset`]) || 0,
+      values: Array.isArray(a[`${p}values`]) ? a[`${p}values`].map(Number) : [],
+    });
     maps.push({
-      name: m[1], address: parseInt(m[2], 16), rows: 1, cols: 1,
-      dtype: "u16", endian: "little", factor: 1, offset: 0,
-      description: `Candidate from ${format} text - size/scaling not decoded, verify`,
-      category: format, external_source: format,
+      name, address: parseInt(m[2], 16),
+      rows: Math.max(1, Math.round(Number(a.rows) || 1)),
+      cols: Math.max(1, Math.round(Number(a.cols) || 1)),
+      dtype, endian: a.endian === "big" ? "big" : "little",
+      factor: Number(a.factor) || 1, offset: Number(a.offset) || 0,
+      unit: String(a.unit || ""),
+      description: String(a.description || "") ||
+        `Candidate from ${format} text - size/scaling not decoded, verify`,
+      category: structured ? group : format, external_source: source,
+      x: axis("x"), y: axis("y"),
+      rows_reversed: a.rows_reversed === "1" || a.rows_reversed === 1,
+      iz_transposed: a.iz_transposed === "1" || a.iz_transposed === 1,
     });
     if (maps.length >= 5000) break;
   }
-  return finish(format, maps, romSize, {});
+  return finish(source, maps, romSize, {});
 }
 
 // ---------------------------------------------------------------------- JSON

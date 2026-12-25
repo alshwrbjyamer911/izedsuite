@@ -59,6 +59,12 @@ import {
 import { DTCModal } from "@/components/dtc-modal";
 import { isMacOS } from "@/lib/platform";
 import { PowerEstimateModal } from "@/components/power-estimate-modal";
+import { MusePowerModal } from "@/components/muse-power-modal";
+import { MAP_TREE_PAGE_SIZE, visibleMapSlice, buildDetectorTwinIndex, detectorTwinFromIndex, buildMapRegions } from "@/lib/map-tree";
+import {
+  maximizeWindow, minimizeWindow, restoreWindow, cascadeRects, tileRects,
+  fitRect, clearWindowStates, type MapWindowState, type WindowRect,
+} from "@/lib/map-window";
 import { EoiModal } from "@/components/eoi-modal";
 import { hasEoiMaps } from "@/lib/ecu/bosch/eoi-calculation";
 import type { FileRecord } from "@/lib/types";
@@ -2063,6 +2069,8 @@ function EditorPageContent() {
 
   const [projectData, setProjectData] = useState<ProjectData | null>(null);
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+  // Rows drawn per expanded folder (virtualized tree, 6,842-map projects)
+  const [folderVisibleCounts, setFolderVisibleCounts] = useState<Record<string, number>>({});
   // Tri des maps À L'INTÉRIEUR des dossiers : par adresse (défaut), par nom
   // A→Z ou par nom Z→A — le bouton cycle entre les trois. L'ordre des
   // dossiers ne change pas. Persisté PAR PROJET : un projet sans choix
@@ -2231,6 +2239,7 @@ function EditorPageContent() {
   // (powerRefreshKey). Demande du forum : voir l'effet d'une modif sans
   // repasser par le dashboard.
   const [powerFile, setPowerFile] = useState<FileRecord | null>(null);
+  const [musePowerOpen, setMusePowerOpen] = useState(false);
   const [powerRefreshKey, setPowerRefreshKey] = useState(0);
   // Fenêtre flottante de la puissance : même cadre et mêmes règles que les
   // fenêtres de maps et l'aperçu (glisser, redimensionner, premier plan)
@@ -2329,6 +2338,14 @@ function EditorPageContent() {
   const [hexdumpMovedFromOrigin, setHexdumpMovedFromOrigin] = useState(false);
   const [hexdumpZIndex, setHexdumpZIndex] = useState(10);
   const [mapLayouts, setMapLayouts] = useState<Map<number, { x: number; y: number; width: number; height: number }>>(new Map());
+  // WinOLS map-window state per open map (normal/maximized/minimized +
+  // restore rectangle). Session-only, never saved into the project.
+  const [mapWindowStates, setMapWindowStates] = useState<Map<number, MapWindowState>>(new Map());
+  const mapWindowStatesRef = useRef<Map<number, MapWindowState>>(new Map());
+  mapWindowStatesRef.current = mapWindowStates;
+  // Maps given a programmatic large size by tiling: text cells may grow.
+  const [fillWindowMaps, setFillWindowMaps] = useState<Set<number>>(new Set());
+  const [showMapWindowList, setShowMapWindowList] = useState(false);
   
   // Hexdump format state. Vue par défaut : 16 bits (les maps EDC15/EDC16 sont
   // des mots de 16 bits ; même convention que WinOLS qui ouvre ces calibrations
@@ -2824,6 +2841,14 @@ function EditorPageContent() {
         let changed = false;
         const next = new Map(prev);
         prev.forEach((l, addr) => {
+          if (mapWindowStatesRef.current.get(addr)?.mode === "maximized") {
+            const full = { x: 0, y: 0, width: rect.width, height: rect.height };
+            if (l.x !== 0 || l.y !== 0 || l.width !== full.width || l.height !== full.height) {
+              next.set(addr, full);
+              changed = true;
+            }
+            return;
+          }
           const real = el.querySelector<HTMLElement>(`[data-map-address="${addr}"]`)?.offsetWidth;
           const f = fit(l, rect.width, rect.height, real ?? undefined);
           if (f !== l) {
@@ -3996,6 +4021,7 @@ function EditorPageContent() {
 
   const handleMapDragStart = (mapAddress: number, e: React.MouseEvent) => {
     if (e.button !== 0) return; // drag uniquement au clic gauche
+    if (mapWindowStatesRef.current.get(mapAddress)?.mode === "maximized") return;
     e.preventDefault();
     e.stopPropagation();
     const layout = mapLayouts.get(mapAddress);
@@ -4050,6 +4076,7 @@ function EditorPageContent() {
   // sa taille.
   const userResizedMapsRef = useRef<Set<number>>(new Set());
   const handleMapAutoSize = (mapAddress: number, width: number, height: number, source: 'auto' | 'user' = 'auto') => {
+    if (source === 'auto' && mapWindowStatesRef.current.get(mapAddress)?.mode === "maximized") return;
     if (source === 'user') userResizedMapsRef.current.add(mapAddress);
     setMapLayouts((prev) => {
       const next = new Map(prev);
@@ -4823,6 +4850,19 @@ function EditorPageContent() {
       });
       if (byteOrder) setProjectByteOrder(byteOrder);
       clearMapDataCache();
+      // Open the imported mappack root + folders in the left bar so the
+      // maps are immediately navigable (e.g. Mappack Power KP groups).
+      const importedFormat = String(response.data?.format || "");
+      if (importedFormat) {
+        setExpandedFolders((prev) => {
+          const next = new Set(prev);
+          next.add(`external:${importedFormat}`);
+          for (const mp of results?.maps || []) {
+            if (mp?.external_source === importedFormat && mp?.category) next.add(mp.category);
+          }
+          return next;
+        });
+      }
       toast({
         title: t.sidebar.importDefinitions,
         description: (t.upload?.importDefinitionsDone || "{count} map(s) imported from the {format} file")
@@ -4864,7 +4904,12 @@ function EditorPageContent() {
     setIsDTCOpen(true);
   };
 
-  const openPowerEstimate = async () => {
+  const openPowerEstimate = () => {
+    if (!projectData?.fileId) return;
+    setMusePowerOpen(true);
+  };
+
+  const openVirtualDyno = async () => {
     if (!projectData?.fileId) return;
     if (olsProjectBlocked()) return;
     // Déjà ouverte : devant, comme une map qu'on reclique, sans la déplacer
@@ -6314,13 +6359,12 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
    *  indexés par adresse : deux définitions du même bloc ne peuvent pas
    *  coexister à l'écran sans se marcher dessus. Celle de l'app prime, les
    *  solutions et les codes défaut s'appuient sur elle. */
-  const detectorTwinOf = (map: MapData): MapData | null => {
-    if (!map.external_source) return null;
-    const twin = projectData?.detectionResults?.maps?.find(
-      (m) => !m.external_source && m.address === map.address,
-    );
-    return twin ?? null;
-  };
+  const detectorTwinIndex = useMemo(
+    () => buildDetectorTwinIndex(projectData?.detectionResults?.maps),
+    [projectData?.detectionResults?.maps],
+  );
+  const detectorTwinOf = (map: MapData): MapData | null =>
+    detectorTwinFromIndex(map, detectorTwinIndex) as MapData | null;
 
   // Premier clic d'un double-clic sur une ligne de la liste (issue #46)
   const sidebarClickRef = useRef<{ address: number; wasOpen: boolean; at: number } | null>(null);
@@ -6375,6 +6419,17 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
     // Une map importée doublon de l'app ouvre la fenêtre de l'app
     const map = detectorTwinOf(clicked) ?? clicked;
 
+    // Minimized window: clicking its name restores it (WinOLS window list
+    // behaviour), keeping its saved rectangle / maximized state.
+    const winState = mapWindowStates.get(map.address);
+    if (winState?.mode === "minimized") {
+      const rect = workspaceRef.current?.getBoundingClientRect();
+      const bounds = { width: rect?.width || 1200, height: rect?.height || 800 };
+      const current = mapLayouts.get(map.address) ?? { x: 40, y: 30, width: 480, height: 360 };
+      const restored = restoreWindow(current, winState, bounds);
+      setMapLayouts((prev) => new Map(prev).set(map.address, restored.rect));
+      setMapWindowStates((prev) => new Map(prev).set(map.address, restored.state));
+    }
     setOpenMaps((prev) => {
       // Si déjà ouverte, on la remet en haut de pile
       const exists = prev.some((m) => m.address === map.address);
@@ -6410,6 +6465,13 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
     });
     setMapLayouts((prev) => {
       const next = new Map(prev);
+      next.delete(mapAddress);
+      return next;
+    });
+    setMapWindowStates((prev) => clearWindowStates(prev, [mapAddress]));
+    setFillWindowMaps((prev) => {
+      if (!prev.has(mapAddress)) return prev;
+      const next = new Set(prev);
       next.delete(mapAddress);
       return next;
     });
@@ -6456,6 +6518,175 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
     const mapInfo = mapSelectionInfoRef.current.get(mapAddress);
     setGlobalCursorInfo(mapInfo || null);
   };
+
+  // ── WinOLS map-window controls (2026-12-25) ──────────────────────────
+  // Maximize Ctrl+1, cascade Ctrl+3, tile vertical Ctrl+4 / horizontal
+  // Ctrl+5, fit/optimize Ctrl+9, window list Ctrl+0, close all
+  // Ctrl+Shift+F4. Geometry lives in lib/map-window.ts; edits live in
+  // allMapModifications, so minimizing (unmount) never loses a change.
+  const workspaceBounds = () => {
+    const rect = workspaceRef.current?.getBoundingClientRect();
+    return { width: Math.max(1, rect?.width || 1200), height: Math.max(1, rect?.height || 800) };
+  };
+  const layoutOf = (address: number): WindowRect =>
+    mapLayouts.get(address) ?? { x: 40, y: 30, width: 480, height: 360 };
+  const applyWindow = (address: number, rect: WindowRect, state: MapWindowState) => {
+    userResizedMapsRef.current.add(address);
+    setMapLayouts((prev) => new Map(prev).set(address, rect));
+    setMapWindowStates((prev) => new Map(prev).set(address, state));
+  };
+
+  const handleToggleMaximizeMap = (mapAddress: number) => {
+    const state = mapWindowStates.get(mapAddress) ?? { mode: "normal" as const };
+    const bounds = workspaceBounds();
+    if (state.mode === "maximized") {
+      const restored = restoreWindow(layoutOf(mapAddress), state, bounds);
+      applyWindow(mapAddress, restored.rect, restored.state);
+    } else {
+      const maximized = maximizeWindow(layoutOf(mapAddress), bounds, state);
+      applyWindow(mapAddress, maximized.rect, maximized.state);
+    }
+    bringMapToFront(mapAddress);
+  };
+
+  const handleMinimizeMap = (mapAddress: number) => {
+    const state = mapWindowStates.get(mapAddress) ?? { mode: "normal" as const };
+    const minimized = minimizeWindow(layoutOf(mapAddress), state);
+    applyWindow(mapAddress, minimized.rect, minimized.state);
+    // Active map passes to the topmost still-visible window.
+    const visible = openMaps.filter(
+      (m) => m.address !== mapAddress && mapWindowStates.get(m.address)?.mode !== "minimized",
+    );
+    const next = visible[visible.length - 1];
+    if (next) {
+      setActiveMapAddress(next.address);
+      setGlobalCursorInfo(mapSelectionInfoRef.current.get(next.address) || null);
+    } else {
+      setActiveMapAddress(null);
+      setGlobalCursorInfo(null);
+    }
+  };
+
+  const handleRestoreMapWindow = (mapAddress: number) => {
+    const state = mapWindowStates.get(mapAddress) ?? { mode: "normal" as const };
+    const restored = restoreWindow(layoutOf(mapAddress), state, workspaceBounds());
+    applyWindow(mapAddress, restored.rect, restored.state);
+    setShowMapWindowList(false);
+    bringMapToFront(mapAddress);
+  };
+
+  const visibleOpenMaps = () =>
+    openMaps.filter((m) => mapWindowStates.get(m.address)?.mode !== "minimized");
+
+  const arrangeMapWindows = (rects: WindowRect[], fill: boolean) => {
+    const visible = visibleOpenMaps();
+    visible.forEach((map) => userResizedMapsRef.current.add(map.address));
+    setMapLayouts((prev) => {
+      const next = new Map(prev);
+      visible.forEach((map, i) => next.set(map.address, rects[i]));
+      return next;
+    });
+    setMapWindowStates((prev) => {
+      const next = new Map(prev);
+      visible.forEach((map) => next.set(map.address, { mode: "normal" }));
+      return next;
+    });
+    setFillWindowMaps((prev) => {
+      const next = new Set(prev);
+      visible.forEach((map) => (fill ? next.add(map.address) : next.delete(map.address)));
+      return next;
+    });
+  };
+
+  const handleCascadeMapWindows = () => {
+    const visible = visibleOpenMaps();
+    if (visible.length === 0) return;
+    arrangeMapWindows(cascadeRects(visible.map((m) => layoutOf(m.address)), workspaceBounds()), false);
+  };
+
+  const handleTileMapWindows = (orientation: "vertical" | "horizontal") => {
+    const visible = visibleOpenMaps();
+    if (visible.length === 0) return;
+    arrangeMapWindows(tileRects(visible.map((m) => layoutOf(m.address)), workspaceBounds(), orientation), true);
+  };
+
+  const handleFitMapWindow = (mapAddress: number) => {
+    const map = openMaps.find((m) => m.address === mapAddress);
+    if (!map || mapWindowStates.get(mapAddress)?.mode === "minimized") return;
+    // Content size = the same table-based size used when the map opens.
+    const content = ensureLayoutForMap(map, mapLayouts).get(mapAddress) ?? layoutOf(mapAddress);
+    const fitted = fitRect(layoutOf(mapAddress), content, workspaceBounds());
+    setFillWindowMaps((prev) => {
+      if (!prev.has(mapAddress)) return prev;
+      const next = new Set(prev);
+      next.delete(mapAddress);
+      return next;
+    });
+    applyWindow(mapAddress, fitted, { mode: "normal" });
+    bringMapToFront(mapAddress);
+  };
+
+  const handleCloseAllMapWindows = () => {
+    if (openMaps.length === 0) return;
+    openMaps.forEach((map) => {
+      userResizedMapsRef.current.delete(map.address);
+      mapSelectionInfoRef.current.delete(map.address);
+    });
+    setOpenMaps([]);
+    setMapViewModes(new Map());
+    setMapEasyViewStatus(new Map());
+    setMapLayouts(new Map());
+    setMapWindowStates(new Map());
+    setFillWindowMaps(new Set());
+    setShowMapWindowList(false);
+    setShowMapPropertiesModal(false);
+    setActiveMapAddress(null);
+    setGlobalCursorInfo(null);
+  };
+
+  // Window shortcuts, active map for single-window actions. Ignored while
+  // typing; T/Shift+T and Alt+Enter live in MapViewer (it knows which
+  // views the map can show).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable) return;
+      if (e.key === 'Escape' && showMapWindowList) {
+        e.preventDefault();
+        setShowMapWindowList(false);
+        return;
+      }
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.shiftKey) {
+        if (e.key === 'F4') { e.preventDefault(); handleCloseAllMapWindows(); }
+        return;
+      }
+      switch (e.key) {
+        case '1':
+          if (activeMapAddress !== null) { e.preventDefault(); handleToggleMaximizeMap(activeMapAddress); }
+          break;
+        case '3':
+          if (visibleOpenMaps().length > 0) { e.preventDefault(); handleCascadeMapWindows(); }
+          break;
+        case '4':
+          if (visibleOpenMaps().length > 0) { e.preventDefault(); handleTileMapWindows("vertical"); }
+          break;
+        case '5':
+          if (visibleOpenMaps().length > 0) { e.preventDefault(); handleTileMapWindows("horizontal"); }
+          break;
+        case '9':
+          if (activeMapAddress !== null) { e.preventDefault(); handleFitMapWindow(activeMapAddress); }
+          break;
+        case '0':
+          if (openMaps.length > 0) { e.preventDefault(); setShowMapWindowList((v) => !v); }
+          break;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // Handlers read current state; re-register when it changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openMaps, activeMapAddress, mapLayouts, mapWindowStates, showMapWindowList]);
 
   // Search function to find value in hexdump
   const handleSearch = useCallback(() => {
@@ -6777,7 +7008,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
   const externalSourceOf = (map: MapData) => map.external_source || null;
   const isExternalMap = (map: MapData) => !!externalSourceOf(map);
 
-  const groupedMaps = projectData?.detectionResults?.maps?.filter((m) => !isExternalMap(m)).reduce((acc, map) => {
+  const groupedMaps = useMemo(() => (projectData?.detectionResults?.maps?.filter((m) => !isExternalMap(m)).reduce((acc, map) => {
     if (isLimpMap(map.name)) return acc;
     if (isInactiveLaunchControl(map)) return acc;
     if (!matchesMapSearch(map)) return acc;
@@ -6791,11 +7022,13 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
     }
     acc[folder].push(map);
     return acc;
-  }, {} as Record<string, MapData[]>) || {};
+  }, {} as Record<string, MapData[]>) || {}),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [projectData?.detectionResults?.maps, projectData?.file_data, mapSearchTerm]);
 
   // Sort maps within each folder: by address (default) or by name,
   // according to the user's toggle. Address is always the tiebreaker.
-  const sortedGroupedMaps = Object.entries(groupedMaps).reduce((acc, [folder, maps]) => {
+  const sortedGroupedMaps = useMemo(() => Object.entries(groupedMaps).reduce((acc, [folder, maps]) => {
     acc[folder] = [...maps].sort((a, b) => {
       if (mapSortMode === "name" || mapSortMode === "name-desc") {
         const byName = (a.name || "").localeCompare(b.name || "");
@@ -6804,21 +7037,21 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
       return (a.address || 0) - (b.address || 0);
     });
     return acc;
-  }, {} as Record<string, MapData[]>);
+  }, {} as Record<string, MapData[]>), [groupedMaps, mapSortMode]);
 
   // Sort folder names alphabetically A-Z, "Other" always last
-  const sortedFolders = Object.keys(sortedGroupedMaps).sort((a, b) => {
+  const sortedFolders = useMemo(() => Object.keys(sortedGroupedMaps).sort((a, b) => {
     if (a === "Other") return 1;
     if (b === "Other") return -1;
     return a.localeCompare(b);
-  });
+  }), [sortedGroupedMaps]);
 
   // Mêmes regroupement et tri pour les maps du projet WinOLS
   /** Un mappack par format de définitions importé : le projet WinOLS, le
    *  .xdf TunerPro et le mappack .json ont chacun leur racine dans l'arbre,
    *  à côté de celle du détecteur. Dans chaque racine, les maps sont rangées
    *  dans leurs dossiers comme celles de l'app. */
-  const externalMappacks = (() => {
+  const externalMappacks = useMemo(() => {
     const bySource = new Map<string, Record<string, MapData[]>>();
     for (const map of projectData?.detectionResults?.maps || []) {
       const source = externalSourceOf(map);
@@ -6857,7 +7090,13 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
           return acc;
         }, {} as Record<string, MapData[]>),
       }));
-  })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectData?.detectionResults?.maps, mapSearchTerm, mapSortMode, t.sidebar.mappack]);
+
+  const mapRegions = useMemo(
+    () => buildMapRegions(projectData?.detectionResults?.maps),
+    [projectData?.detectionResults?.maps],
+  );
 
   const currentVersionName =
     versions.find((v) => v.id === currentVersionId)?.name ||
@@ -7009,9 +7248,8 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                 </div>
               )}
 
-              <div className={`overflow-hidden transition-all duration-300 ease-in-out ${
-                expandedFolders.has(rootKey) || mapSearchTerm ? "max-h-[20000px] opacity-100" : "max-h-0 opacity-0"
-              }`}>
+              {(expandedFolders.has(rootKey) || mapSearchTerm) && (
+              <div>
                 <div className={`ml-1 mt-1 space-y-1 ${mappackJustUnlocked ? 'mappack-unlock-anim' : ''}`}>
                   {folders.map((folder) => {
                     const maps = grouped[folder] || [];
@@ -7078,11 +7316,10 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                           </span>
                         </button>
 
-                        <div className={`overflow-hidden transition-all duration-300 ease-in-out ${
-                          expandedFolders.has(folder) || mapSearchTerm ? "max-h-[20000px] opacity-100" : "max-h-0 opacity-0"
-                        }`}>
+                        {(expandedFolders.has(folder) || mapSearchTerm) && (
+                        <div>
                           <div className="ml-1 mt-1 space-y-0.5">
-                            {maps.map((map, index) => {
+                            {visibleMapSlice(maps, folderVisibleCounts[`${rootKey}:${folder}`]).map((map, index) => {
                               const isOpen = openMaps.some((openMap) => openMap.address === map.address);
                               const isModified = allMapModifications.has(map.address) || mapAxisLabels.has(map.address);
                               // Doublon d'une map de l'app : même adresse, même fenêtre
@@ -7170,13 +7407,27 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                                 </button>
                               );
                             })}
+                            {maps.length > (folderVisibleCounts[`${rootKey}:${folder}`] ?? MAP_TREE_PAGE_SIZE) && (
+                              <button
+                                onClick={() => setFolderVisibleCounts((prev) => ({
+                                  ...prev,
+                                  [`${rootKey}:${folder}`]: (prev[`${rootKey}:${folder}`] ?? MAP_TREE_PAGE_SIZE) + MAP_TREE_PAGE_SIZE * 4,
+                                }))}
+                                className={`w-full px-2 py-1.5 rounded text-left text-xs ${theme === 'light' ? 'hover:bg-black/5' : 'hover:bg-white/5'}`}
+                                style={{ color: getTextColor() }}
+                              >
+                                Show more maps ({Math.min(maps.length, folderVisibleCounts[`${rootKey}:${folder}`] ?? MAP_TREE_PAGE_SIZE)} / {maps.length})
+                              </button>
+                            )}
                           </div>
                         </div>
+                        )}
                       </div>
                     );
                   })}
                 </div>
               </div>
+              )}
             </div>
   );
   return (
@@ -7242,7 +7493,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
               </button>
               <button
                 type="button"
-                onClick={() => void openPowerEstimate()}
+                onClick={openPowerEstimate}
                 title={t.sidebar.powerEstimate}
                 className={`relative overflow-hidden rounded-lg backdrop-blur-md border w-9 h-9 flex items-center justify-center transition-all duration-300 hover:scale-105 hover:shadow-xl ${theme === 'light' ? 'bg-gradient-to-l from-blue-600 via-blue-500 to-sky-500 border-black/10 hover:shadow-blue-600/35' : 'bg-gradient-to-l from-blue-600/90 via-blue-500/90 to-sky-500/90 border-white/15 hover:shadow-blue-500/35'}`}
               >
@@ -7566,7 +7817,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
             {/* Estimation de puissance — dégradé bleu ; lecture seule, donc
                 pas soumis au déverrouillage du mappack */}
             <button
-              onClick={() => void openPowerEstimate()}
+              onClick={openPowerEstimate}
               className={`relative overflow-hidden rounded-xl backdrop-blur-md border px-4 py-2 flex items-center justify-center gap-2.5 transition-all duration-500 group hover:scale-105 hover:shadow-2xl ${
                 theme === 'light'
                   ? 'bg-gradient-to-l from-blue-600 via-blue-500 to-sky-500 border-black/10 hover:shadow-blue-600/35'
@@ -8108,7 +8359,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                           size={hexdumpSize}
                           byteOrder={hexdumpByteOrder}
                           theme={theme}
-                          mapRegions={mappackUnlocked ? projectData.detectionResults.maps.map(m => ({ name: m.name, address: m.address, size: m.size, codeblock_id: m.codeblock_id, dimensions: m.dimensions })) : []}
+                          mapRegions={mappackUnlocked ? mapRegions : []}
                           selectedMapAddress={hexdumpScrollToAddress}
                           onMapClick={(mapRegion) => { const map = projectData.detectionResults.maps.find(m => m.address === mapRegion.address); if (map) handleMapClick(map); }}
                         />
@@ -8123,13 +8374,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                         containerWidth="100%"
                         minWidthOverride="0px"
                         theme={theme}
-                        mapRegions={mappackUnlocked ? projectData.detectionResults.maps.map(m => ({
-                          name: m.name,
-                          address: m.address,
-                          size: m.size,
-                          codeblock_id: m.codeblock_id,
-                          dimensions: m.dimensions,
-                        })) : []}
+                        mapRegions={mappackUnlocked ? mapRegions : []}
                         selectedMapAddress={hexdumpScrollToAddress}
                         onScrollComplete={() => setHexdumpScrollToAddress(null)}
                         onMapClick={(mapRegion) => {
@@ -8161,6 +8406,8 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
               ) : (
                 <div className="relative w-full h-full min-h-[360px]">
                   {openMaps.map((map, idx) => {
+                    const winState = mapWindowStates.get(map.address);
+                    if (winState?.mode === "minimized") return null;
                     const addressHex = map.address ? `0x${map.address.toString(16).toUpperCase()}` : "Map";
                     const getDefaultLayoutForMap = (m: any, order: number) => {
                       const mapValuesAny = m?.map_values;
@@ -8276,8 +8523,9 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                     const calculatedMinWidth = 20 + colCountForMinWidth * 30;
                     const calculatedMinHeight = 55 + rowCountForMinHeight * 12;
                     // 175 = largeur mini pour que la rangée de boutons Text/2D/3D tienne toujours
-                    const finalMinWidth = isTextForMinSize ? Math.max(175, calculatedMinWidth) : 240;
-                    const finalMinHeight = isTextForMinSize ? Math.max(120, calculatedMinHeight) : 180;
+                    const programmaticSize = winState?.mode === "maximized" || fillWindowMaps.has(map.address);
+                    const finalMinWidth = programmaticSize ? 0 : isTextForMinSize ? Math.max(175, calculatedMinWidth) : 240;
+                    const finalMinHeight = programmaticSize ? 0 : isTextForMinSize ? Math.max(120, calculatedMinHeight) : 180;
 
                     // Mémoiser les modifications pour éviter de recréer l'objet à chaque render
                     const mapModifications = allMapModifications.get(map.address);
@@ -8288,6 +8536,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                         key={`map-window-${map.address}`}
                         ref={(el) => { mapRefs.current[map.address] = el; }}
                         data-map-address={map.address}
+                        data-window-mode={winState?.mode ?? "normal"}
                         style={{
                           position: "absolute",
                           top: layout.y,
@@ -8322,6 +8571,10 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                               setIsWindowDragActive(active);
                             }}
                             onClose={() => handleCloseMapWindow(map.address)}
+                            onMinimize={() => handleMinimizeMap(map.address)}
+                            onToggleMaximize={() => handleToggleMaximizeMap(map.address)}
+                            windowMaximized={winState?.mode === "maximized"}
+                            windowFill={programmaticSize}
                             currentVersionId={currentVersionId}
                             initialChangedCells={mapModifications}
                             onModificationsChange={(changedCells) => handleMapModifications(map.address, changedCells)}
@@ -8390,6 +8643,73 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                 </div>
               )}
 
+              {/* Minimized map windows bar (WinOLS MDI style): click restores */}
+              {openMaps.some((m) => mapWindowStates.get(m.address)?.mode === "minimized") && (
+                <div
+                  data-testid="map-minimized-bar"
+                  className="absolute bottom-2 left-2 right-2 z-[600] flex flex-wrap gap-1.5 px-2 py-1.5 rounded-lg border shadow-lg shadow-black/30"
+                  style={{ background: getWindowHeaderBg(), borderColor: getBorderColor() }}
+                >
+                  {openMaps
+                    .filter((m) => mapWindowStates.get(m.address)?.mode === "minimized")
+                    .map((map) => (
+                      <button
+                        key={`minimized-${map.address}`}
+                        data-testid="map-minimized-item"
+                        data-map-address={map.address}
+                        className={`px-2.5 py-1 text-[12px] rounded-md border max-w-[260px] truncate ${getButtonHoverClass()}`}
+                        style={{ borderColor: getBorderColor(), color: getWindowHeaderTextColor() }}
+                        title={`Restore ${map.name}`}
+                        onClick={() => handleRestoreMapWindow(map.address)}
+                      >
+                        {map.name}
+                      </button>
+                    ))}
+                </div>
+              )}
+
+              {/* Window list (Ctrl+0): open map windows, click focuses/restores */}
+              {showMapWindowList && openMaps.length > 0 && (
+                <div
+                  className="absolute inset-0 z-[9500]"
+                  onMouseDown={() => setShowMapWindowList(false)}
+                >
+                  <div
+                    data-testid="map-window-list"
+                    className="absolute top-3 left-1/2 -translate-x-1/2 w-[380px] max-w-[92%] rounded-lg border shadow-2xl shadow-black/40 p-1.5"
+                    style={{ background: getWindowBg(), borderColor: getBorderColor() }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                  >
+                    <div
+                      className="px-2.5 py-1.5 text-[12px] font-semibold"
+                      style={{ color: getWindowHeaderTextColor() }}
+                    >
+                      Map windows ({openMaps.length})
+                    </div>
+                    {openMaps.map((map) => {
+                      const mode = mapWindowStates.get(map.address)?.mode ?? "normal";
+                      const isActiveWin = map.address === activeMapAddress;
+                      return (
+                        <button
+                          key={`window-list-${map.address}`}
+                          data-testid="map-window-list-item"
+                          data-map-address={map.address}
+                          className={`w-full px-2.5 py-1.5 text-left text-[12px] rounded-md flex items-center gap-2 ${getButtonHoverClass()} ${isActiveWin ? "font-semibold" : ""}`}
+                          style={{ color: getWindowHeaderTextColor() }}
+                          onClick={() => handleRestoreMapWindow(map.address)}
+                        >
+                          <span className="flex-1 truncate">{map.name}</span>
+                          <span className="opacity-60 font-mono text-[11px]">
+                            0x{map.address.toString(16).toUpperCase()}
+                          </span>
+                          <span className="opacity-60 text-[11px]">{mode}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {/* Fenêtre de puissance — flottante, dans le même container
                   que les maps, calculée sur l'état en mémoire de la version */}
               {powerFile && projectData && (
@@ -8430,6 +8750,20 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
                     }}
                   />
                 </FloatingWindow>
+              )}
+
+              {musePowerOpen && projectData && (
+                <MusePowerModal
+                  project={projectData}
+                  maps={projectData.detectionResults.maps}
+                  onClose={() => setMusePowerOpen(false)}
+                  onImportKp={(file) => importDefinitionsFile(file)}
+                  onVirtualDyno={
+                    projectData.maps_source === "ols" || projectData.maps_source === "imported"
+                      ? undefined
+                      : () => { setMusePowerOpen(false); void openVirtualDyno(); }
+                  }
+                />
               )}
 
               {/* Fenêtre « Fin d'injection » (menu Outils) : même cadre que la puissance */}
@@ -9070,13 +9404,7 @@ await axios.put("/api/versioning/map-edits", { versionId: currentVersionId, edit
         hexdumpSize={hexdumpSize}
         hexdumpFormat={hexdumpFormat}
         hexdumpByteOrder={hexdumpByteOrder}
-        mapRegions={projectData?.detectionResults?.maps?.map(m => ({
-          name: m.name,
-          address: m.address,
-          size: m.size,
-          codeblock_id: m.codeblock_id,
-          dimensions: m.dimensions,
-        })) || []}
+        mapRegions={mapRegions}
         ecuType={projectData?.ecu_type}
       />
 
